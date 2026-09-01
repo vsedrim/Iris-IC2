@@ -1,0 +1,516 @@
+% ======================================================================
+% Projeto de Pesquisa (Iniciação Científica) --- UFABC --- IC2
+% Tema: avaliação crítica de alegações iridológicas associadas ao DM2
+%       com dataset externo, transfer learning e descritores cromáticos
+% ======================================================================
+
+\documentclass[12pt,a4paper]{article}
+
+% ---------------------- Pacotes ----------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+
+\usepackage{setspace}
+\usepackage{geometry}
+\usepackage{tabularx}
+\geometry{a4paper, top=3cm, bottom=2.5cm, left=3cm, right=2.5cm}
+
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+
+\graphicspath{{imagens/}{./}}
+
+\usepackage{fancyhdr}
+\setlength{\headheight}{14pt}
+
+\usepackage[authoryear, round, sort]{natbib}
+\usepackage[bookmarks=true, colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue]{hyperref}
+
+\usepackage{indentfirst}
+\setlength{\parindent}{1.25cm}
+\setlength{\parskip}{0.2cm}
+
+% ---------------------- Cabeçalho/Rodapé ----------------------
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small UFABC --- Programa de Iniciação Científica}
+\rhead{\small Projeto de Pesquisa --- 2026/2027}
+\cfoot{\thepage}
+
+% ---------------------- Metadados ----------------------
+\title{\textbf{Projeto de Pesquisa (Iniciação Científica)}\\
+\large Avaliação Crítica de Imagens da Íris para DM2:\\
+Dataset Independente, Transfer Learning e Descritores Cromáticos\\
+\vspace{0.2cm}\normalsize (Continuidade do projeto de IC anterior)}
+\date{Santo André, 2026}
+
+% ----------------------------------------------------------------------
+\begin{document}
+
+\hypersetup{pageanchor=false}
+
+% ====================== Capa ======================
+\begin{titlepage}
+\begin{center}
+
+{\large \textbf{UNIVERSIDADE FEDERAL DO ABC}}\\[0.25cm]
+{\large \textbf{PROGRAMA DE INICIAÇÃO CIENTÍFICA}}\\[1.5cm]
+
+{\Large \textbf{PROJETO DE PESQUISA (IC)}}\\[1.0cm]
+
+{\LARGE \textbf{Avaliação Crítica de Imagens}}\\[0.25cm]
+{\LARGE \textbf{da Íris para DM2}}\\[1.0cm]
+
+{\large \textbf{Dataset Independente, Transfer Learning}}\\[0.25cm]
+{\large \textbf{e Descritores Cromáticos}}\\[1.5cm]
+
+{\normalsize \textit{Autoria do projeto retirada para revisão por pares,}}\\[0.15cm]
+{\normalsize \textit{conforme instruções do curso.}}\\[0.4cm]
+
+\vfill
+{\normalsize Santo André}\\
+{\normalsize 2026}
+
+\end{center}
+\end{titlepage}
+
+% ====================== Resumo ======================
+\begin{abstract}
+O presente projeto dá continuidade à avaliação crítica de alegações iridológicas associadas ao
+diabetes \textit{mellitus} tipo~2 (DM2). A iridologia não apresenta confiabilidade diagnóstica em
+avaliações clínicas controladas, e este estudo não pressupõe a validade de seus mapas ou relações
+topográficas. O objetivo é testar se classificadores de imagens encontram associações reproduzíveis
+com rótulos clínicos de DM2 quando a avaliação controla identidade, proveniência e variações de
+aquisição.
+
+A auditoria da base histórica removeu 73 duplicatas exatas de 196 linhas e reteve 123 imagens únicas.
+Os IDs reais das pessoas e o subtipo DM2 não podem ser verificados. Portanto, a denominação
+\texttt{personBase} não comprova generalização por indivíduo. A acurácia histórica próxima de 0,92 e
+os \textit{hotspots} locais constituem achados anteriores a serem reavaliados, não resultados
+confirmados desta proposta.
+
+A IC2 organiza-se em três eixos: (1)~avaliação em outro \textit{dataset} independente, desde que
+contenha rótulos clínicos vinculados e IDs reais; (2)~comparação de ResNet-50, EfficientNet-B0 e
+ViT-B/16 sob \textit{transfer learning}; e (3)~avaliação de momentos de cor e histogramas regionais nos
+espaços HSV e LAB. Descritores clássicos de intensidade, LBP e Haralick permanecem como comparadores.
+O pacote \texttt{iris\_ic2} já implementa preparação da coorte externa, extração dos grupos
+\texttt{classic} e \texttt{color}, avaliação clássica e treinamento profundo. A execução científica é
+bloqueada quando identidade ou rótulos clínicos não estão verificados.
+
+\vspace{0.3cm}
+\noindent\textbf{Palavras-chave:} diabetes mellitus tipo 2; íris; validação externa; aprendizado
+profundo; transfer learning; HSV; LAB; visão computacional.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\hypersetup{pageanchor=true}
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\onehalfspacing
+
+% ====================== Introdução ======================
+\section{Introdução e contexto da continuidade}
+
+A iridologia atribui a regiões da íris correspondências com órgãos e condições sistêmicas. Estudos
+clínicos controlados, contudo, não sustentam sua confiabilidade diagnóstica
+\citep{Simon1979JAMA,Knipschild1988BMJ,Ernst2000ArchOphthalmol}. Trabalhos computacionais mais
+recentes relatam desempenho elevado na classificação de diabetes a partir de imagens da íris
+\citep{SamantAgarwal2018CMPB,SruthiEtAl2022IJPRAI,OnalEtAl2022MTA,TaghiyevEtAl2024AICT,
+AnapEtAl2025ICEC2NT}, mas resultados internos podem refletir duplicatas, identidade, aquisição ou
+outros atalhos em vez de associação clínica generalizável.
+
+A base histórica usada na investigação anterior continha 196 linhas. A auditoria removeu 73
+duplicatas exatas e reteve 123 imagens únicas, sendo 66 controles reportados e 57 casos reportados
+como diabetes. O arquivo não permite verificar os IDs reais das pessoas nem se a classe positiva
+corresponde especificamente a DM2. Em consequência, o nome \texttt{personBase} não demonstra que todas
+as imagens de um indivíduo permaneceram no mesmo \textit{fold}.
+
+Nesse contexto, a acurácia histórica próxima de 0,92 e os \textit{hotspots} descritos na região
+pancreática, em posições angulares e em faixas radiais devem ser tratados somente como achados
+históricos a reavaliar. Eles não constituem evidência atual de generalização por pessoa, associação
+com DM2 ou correspondência com mapas iridológicos.
+
+A IC2 substitui a dependência desse arquivo por um contrato de coorte externa verificável. O estudo
+avalia outro \textit{dataset}, arquiteturas profundas e descritores cromáticos. A morfologia da coroa
+pupilar e iridiana, desvios circulares, sulcos e colaretes não integram esta proposta.
+
+% ====================== Justificativa ======================
+\section{Justificativa}
+
+A continuidade proposta fundamenta-se em três necessidades experimentais:
+
+\begin{enumerate}
+    \item \textbf{Generalização externa.} O desempenho de modelos biomédicos pode variar entre
+    centros, câmeras, regimes de iluminação e populações \citep{Zech2018}. Outro \textit{dataset} com
+    rótulos clínicos e IDs reais permite testar se uma associação persiste fora da base de origem.
+
+    \item \textbf{Comparação de arquiteturas.} ResNet, EfficientNet e \textit{Vision Transformers}
+    representam famílias distintas de modelos visuais \citep{He2016ResNet,Tan2019EfficientNet,
+    Dosovitskiy2021ViT}. Avaliá-las sob as mesmas divisões e métricas permite comparar sua capacidade
+    com o baseline clássico sem presumir superioridade.
+
+    \item \textbf{Informação cromática.} Momentos de cor e histogramas resumem distribuições dos
+    canais da imagem \citep{Stricker1995ColorMoments}. Os espaços HSV e LAB permitem testar se essa
+    informação acrescenta sinal aos descritores de intensidade e textura e se permanece estável sob
+    perturbações de brilho e contraste.
+\end{enumerate}
+
+O código independente da IC2 torna esses testes auditáveis. A contribuição científica, entretanto,
+depende da qualidade do conjunto externo e não decorre apenas da existência do \textit{pipeline}.
+
+% ====================== Objetivos ======================
+\section{Objetivos}
+
+\subsection{Objetivo geral}
+Avaliar criticamente associações entre imagens da íris e rótulos clínicos de DM2 em um conjunto
+independente, comparando arquiteturas profundas e descritores cromáticos sob um protocolo que exige
+identidade real por pessoa, rótulos verificados e rastreabilidade dos dados.
+
+\subsection{Objetivos específicos}
+\begin{enumerate}
+    \item \textbf{Eixo 1 --- Dataset externo.} Preparar e avaliar outro conjunto independente que
+    contenha imagens da íris, IDs reais por participante, rótulos clínicos DM2/controle vinculados,
+    fonte dos diagnósticos, lateralidade, proveniência e licença documentadas.
+
+    \item \textbf{Eixo 2 --- Arquiteturas profundas.} Avaliar ResNet-50, EfficientNet-B0 e ViT-B/16
+    com pesos pré-treinados em ImageNet e ajuste das camadas superiores, usando as mesmas divisões
+    agrupadas por pessoa e as mesmas condições fotométricas.
+
+    \item \textbf{Eixo 3 --- Descritores cromáticos.} Avaliar momentos de cor e histogramas de 16
+    intervalos por canal em quatro setores angulares, calculados nos espaços HSV e LAB.
+
+    \item \textbf{Comparação com o baseline.} Comparar os três modelos profundos e o grupo
+    \texttt{color} com os descritores clássicos de intensidade, LBP e Haralick.
+
+    \item \textbf{Reprodutibilidade.} Registrar hashes, parâmetros, versões, atribuições de
+    \textit{folds}, métricas e predições por amostra.
+\end{enumerate}
+
+\subsection{Hipóteses de pesquisa}
+\begin{itemize}
+    \item \textbf{H1:} se o sinal histórico for generalizável, o desempenho permanecerá mensurável
+    em uma coorte independente com identidade e rótulos verificados; uma queda de desempenho será
+    interpretada como evidência contra a generalização, e não ocultada por reotimização no teste.
+
+    \item \textbf{H2:} ResNet-50, EfficientNet-B0 e ViT-B/16 apresentarão comportamentos distintos
+    entre si e em relação ao baseline clássico sob as mesmas divisões, sem pressupor que uma
+    arquitetura profunda deva obter o melhor resultado.
+
+    \item \textbf{H3:} os descritores HSV e LAB poderão acrescentar informação ao baseline clássico,
+    mas um ganho só será considerado consistente se persistir entre sementes, \textit{folds} e
+    condições fotométricas.
+\end{itemize}
+
+% ====================== Fundamentação ======================
+\section{Fundamentação teórica}
+
+\subsection{Avaliação crítica da iridologia}
+A proposta mantém a iridologia como objeto de teste crítico. Resultados computacionais não validam
+mapas iridológicos por si sós. Para sustentar uma associação com DM2, é necessário demonstrar que o
+desempenho não depende de duplicatas, identidade, fundo, câmera, iluminação ou outras diferenças de
+aquisição. Também é necessário confirmar o diagnóstico e avaliar uma coorte independente.
+
+\subsection{Validação externa e identidade por pessoa}
+Validação externa significa executar o protocolo em dados independentes da base histórica. O conjunto
+deve preservar todas as imagens da mesma pessoa em um único grupo de validação. Um nome de coluna ou
+de leiaute, como \texttt{personBase}, não substitui a verificação de que o identificador representa
+uma pessoa real.
+
+CASIA-Iris, MMU e UBIRIS são bases biométricas conhecidas, mas este projeto não lhes atribui rótulos
+de DM2. Elas só podem cumprir o Eixo~1 quando houver rótulos clínicos vinculados às imagens e IDs reais
+dos participantes, com proveniência e autorização de uso. Sem esses elementos, podem apoiar testes
+técnicos de leitura, segmentação e normalização, mas não uma avaliação clínica de DM2.
+
+\subsection{Arquiteturas profundas e transfer learning}
+ResNet-50 emprega conexões residuais para facilitar a otimização de redes profundas
+\citep{He2016ResNet}. EfficientNet-B0 combina profundidade, largura e resolução por uma estratégia de
+escalonamento \citep{Tan2019EfficientNet}. ViT-B/16 representa a imagem como sequências de blocos e
+aplica mecanismos de atenção \citep{Dosovitskiy2021ViT}.
+
+Na IC2, as três arquiteturas usam pesos ImageNet por padrão. As camadas inferiores permanecem
+congeladas, os blocos superiores são liberados e a cabeça é substituída por uma saída binária. O uso
+de pesos pré-treinados reduz a necessidade de aprender todos os filtros a partir de uma coorte pequena,
+mas não elimina sobreajuste, atalhos de aquisição ou a necessidade de validação externa.
+
+\subsection{Descritores cromáticos}
+O grupo cromático implementado converte a íris normalizada para HSV e LAB. Para cada canal, calcula
+média, desvio-padrão e assimetria. Também calcula histogramas normalizados de 16 intervalos em quatro
+setores angulares. A análise não pressupõe correspondência entre cor e órgãos; ela testa apenas a
+contribuição preditiva e a estabilidade dessas estatísticas.
+
+Não fazem parte da implementação atual heterogeneidade local por janelas, grade cromática
+$12\times12$, correlogramas, \textit{color coherence vectors} ou normalização cromática do tipo
+\textit{gray world}. Essas técnicas não são tratadas como etapas já disponíveis.
+
+\subsection{Baseline clássico}
+O baseline usa pixels reamostrados, LBP uniforme e propriedades de Haralick calculadas a partir de
+matrizes de coocorrência. Os classificadores clássicos são Regressão Logística, SVM,
+\textit{Random Forest}, MLP e AdaBoost. Eles fornecem a referência para avaliar o ganho ou a perda dos
+descritores cromáticos e dos modelos profundos.
+
+% ====================== Metodologia ======================
+\section{Metodologia}
+
+\subsection{Estado da implementação}
+O código da IC2 já existe como pacote \texttt{iris\_ic2}. A interface de linha de comando oferece
+\texttt{prepare-external}, \texttt{extract}, \texttt{evaluate} e \texttt{deep}. O contrato
+\texttt{FEATURE\_GROUPS} contém exatamente \texttt{classic} e \texttt{color}. Os modelos profundos
+disponíveis são \texttt{resnet50}, \texttt{efficientnet\_b0} e \texttt{vit\_b\_16}.
+
+A Figura~\ref{fig:pipeline} apresenta o fluxo experimental. As setas representam o sentido do
+processamento, desde o manifesto da coorte externa até os relatórios de avaliação.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.7cm and 0.75cm,
+    block/.style={rectangle, draw, rounded corners, align=center, font=\footnotesize,
+                 minimum height=1.0cm, text width=2.7cm, fill=blue!7},
+    axis/.style={rectangle, draw, rounded corners, align=center, font=\footnotesize,
+                minimum height=1.0cm, text width=3.0cm, fill=orange!12},
+    output/.style={rectangle, draw, rounded corners, align=center, font=\footnotesize,
+                  minimum height=1.0cm, text width=3.0cm, fill=green!9},
+    arrow/.style={-{Stealth[length=2.2mm]}, thick, gray!70!black}
+]
+\node[block] (manifest) {\textbf{Eixo 1}\\manifesto externo\\IDs e rótulos verificados};
+\node[block, right=of manifest] (gate) {Bloqueio de identidade,\\rótulos, fonte e licença};
+\node[block, right=of gate] (prepare) {Segmentação e\\normalização \emph{rubber sheet}};
+\node[block, right=of prepare] (split) {\textit{Folds} estratificados\\e agrupados por pessoa};
+
+\node[axis, below=1.25cm of gate] (classic) {\textbf{Comparador}\\pixels, LBP, Haralick};
+\node[axis, below=1.25cm of prepare] (deep) {\textbf{Eixo 2}\\ResNet-50, EfficientNet-B0,\\ViT-B/16};
+\node[axis, below=1.25cm of split] (color) {\textbf{Eixo 3}\\momentos e histogramas\\HSV/LAB};
+\node[output, below=1.25cm of deep] (eval) {Acurácia, sensibilidade,\\especificidade, precisão e F1\\+ estabilidade fotométrica};
+
+\draw[arrow] (manifest) -- (gate);
+\draw[arrow] (gate) -- (prepare);
+\draw[arrow] (prepare) -- (split);
+\draw[arrow] (split.south) to[out=-90,in=90] (classic.north);
+\draw[arrow] (split.south) -- (deep.north);
+\draw[arrow] (split.south) to[out=-90,in=90] (color.north);
+\draw[arrow] (classic.south) to[out=-90,in=180] (eval.west);
+\draw[arrow] (deep) -- (eval);
+\draw[arrow] (color.south) to[out=-90,in=0] (eval.east);
+\end{tikzpicture}
+}%
+\caption{Fluxo experimental da IC2. O conjunto externo válido alimenta o baseline clássico, as três
+arquiteturas profundas e os descritores cromáticos sob as mesmas divisões por pessoa.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Eixo 1 --- Dataset externo independente}
+O comando \texttt{prepare-external} exige um manifesto com os campos \texttt{dataset\_name},
+\texttt{sample\_id}, \texttt{image\_path}, \texttt{person\_id}, \texttt{label}, \texttt{eye},
+\texttt{diagnosis\_source} e \texttt{diagnosis\_verified}. O rótulo deve distinguir controle e DM2,
+e todas as imagens de uma pessoa devem compartilhar o mesmo rótulo.
+
+A preparação resolve os caminhos, calcula SHA-256 do manifesto e de cada imagem, segmenta pupila e
+íris e aplica normalização \emph{rubber sheet}. O resultado registra o nome, a fonte e um
+\textit{fingerprint} ordenado do conjunto. Imagens que não passam pelos controles geométricos são
+registradas em \texttt{exclusions.json}.
+
+Os comandos \texttt{evaluate} e \texttt{deep} recusam conjuntos cuja identidade não tenha vindo do
+manifesto ou cujos rótulos não estejam marcados como verificados. Não existe opção de contorno desse
+bloqueio. Um conjunto biométrico sem rótulos clínicos e IDs reais poderá testar o processamento, mas
+não será usado para responder à hipótese sobre DM2.
+
+\subsection{Eixo 2 --- ResNet-50, EfficientNet-B0 e ViT-B/16}
+O comando \texttt{deep} executa as três arquiteturas com pesos ImageNet por padrão. A implementação
+redimensiona as imagens para $224\times224$, aplica a normalização ImageNet, usa entropia cruzada
+ponderada por classe e otimização AdamW. Aumentos fotométricos com \texttt{ColorJitter} são aplicados
+somente às amostras de treino da condição original.
+
+O número de épocas é fixado antes da execução. O \textit{fold} de teste não participa de parada
+antecipada nem da seleção de hiperparâmetros. As variantes de brilho e contraste são usadas apenas na
+avaliação do teste. Os três modelos recebem as mesmas atribuições de pessoas aos \textit{folds}.
+
+A implementação atual não produz Grad-CAM. A IC2 avaliará os modelos pelas métricas e predições
+registradas, sem apresentar mapas de ativação ou correspondência com \textit{hotspots} como resultados
+já disponíveis.
+
+\subsection{Eixo 3 --- Momentos e histogramas HSV/LAB}
+O comando \texttt{extract} calcula o grupo \texttt{color} sobre a íris normalizada. Para cada canal
+HSV e LAB, são extraídos média, desvio-padrão e assimetria, além de histogramas normalizados de 16
+intervalos em quatro setores angulares. O protocolo não usa uma grade $12\times12$ para cor.
+
+O comando \texttt{evaluate} compara \texttt{classic}, \texttt{color} e sua combinação. Os modelos são
+ajustados somente com características da condição original; \texttt{brightness\_low},
+\texttt{brightness\_high}, \texttt{contrast\_low} e \texttt{contrast\_high} são avaliadas apenas no
+teste. Essa separação permite observar sensibilidade fotométrica sem treinar diretamente nas
+perturbações usadas para avaliação.
+
+\subsection{Particionamento, métricas e comparação}
+A avaliação usa \texttt{StratifiedGroupKFold}. Os grupos são os IDs reais dos participantes, e o código
+verifica que treino e teste não compartilham pessoas. O protocolo prevê cinco \textit{folds} e três
+sementes (42, 123 e 2025), sujeitos à viabilidade imposta pelo tamanho e pelo balanceamento da coorte.
+
+Serão reportadas acurácia, sensibilidade, especificidade, precisão e F1, com média e desvio-padrão
+entre execuções. As comparações usarão as mesmas divisões. Qualquer análise inferencial adicional
+deverá definir previamente o teste, sua unidade amostral e a correção para múltiplas comparações.
+
+\subsection{Reprodutibilidade}
+As execuções registram hash do conjunto, versões, parâmetros, sementes, atribuições de \textit{folds},
+predições por amostra e métricas. Os testes unitários constroem as arquiteturas sem baixar pesos; isso
+verifica integração de software e não substitui o experimento com pesos pré-treinados e dados válidos.
+
+Não há resultados científicos da IC2 relatados neste documento. O código implementado define o
+protocolo a executar quando uma coorte externa elegível estiver disponível.
+
+\subsection{Aspectos éticos}
+Dados obtidos em colaboração clínica exigem aprovação ética aplicável, consentimento, anonimização,
+controle de acesso e descarte seguro de identificadores diretos. Conjuntos públicos devem ter licença,
+proveniência e condições de uso documentadas. O campo \texttt{diagnosis\_verified} registra a
+verificação realizada pelo projeto; o software não autentica prontuários.
+
+Os modelos produzem métricas em nível de coorte e não diagnósticos individuais. Resultados positivos
+ou negativos serão interpretados no contexto da avaliação crítica da iridologia, sem recomendação de
+uso clínico.
+
+\subsection{Riscos e contingências}
+O primeiro risco é não localizar uma coorte externa com rótulos clínicos vinculados e IDs reais. Nesse
+caso, bases biométricas poderão ser usadas apenas para testes técnicos, e o Eixo~1 será reportado como
+não executável cientificamente, sem substituir a validação externa por reanálise da base histórica.
+
+O segundo risco é o custo computacional do ViT-B/16. A contingência é reduzir épocas ou executar um
+estudo de viabilidade claramente identificado, preservando o modelo no protocolo e sem apresentar uma
+execução incompleta como comparação científica definitiva.
+
+% ====================== Cronograma ======================
+\section{Cronograma (12 meses)}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.42\textwidth} *{12}{>{\centering\arraybackslash}X}}
+\toprule
+\textbf{Atividade} & \textbf{1} & \textbf{2} & \textbf{3} & \textbf{4} & \textbf{5} & \textbf{6} & \textbf{7} & \textbf{8} & \textbf{9} & \textbf{10} & \textbf{11} & \textbf{12} \\
+\midrule
+Revisão crítica e definição do protocolo & X & X & & & & & & & & & & X \\
+Eixo 1 --- busca e auditoria do dataset externo & X & X & X & & & & & & & & & \\
+Eixo 1 --- preparação e controle de qualidade & & X & X & X & & & & & & & & \\
+Baseline clássico no conjunto externo & & & X & X & & & & & & & & \\
+Eixo 2 --- experimentos ResNet-50 e EfficientNet-B0 & & & & X & X & X & & & & & & \\
+Eixo 2 --- experimento ViT-B/16 & & & & & X & X & X & & & & & \\
+Eixo 3 --- descritores HSV/LAB & & & X & X & X & & & & & & & \\
+Estabilidade fotométrica e ablações & & & & & & X & X & X & & & & \\
+Análise comparativa e limites & & & & & & & & X & X & X & & \\
+Redação do relatório parcial/final & & & & & & X & & & & X & X & X \\
+Preparação de divulgação científica & & & & & & & & & & & X & X \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ====================== Resultados esperados ======================
+\section{Resultados esperados}
+Ao término do projeto, esperam-se os seguintes produtos:
+
+\begin{itemize}
+    \item uma auditoria documentada da elegibilidade do \textit{dataset} externo, incluindo identidade,
+    rótulos clínicos, proveniência e licença;
+    \item uma avaliação externa, caso uma coorte elegível esteja disponível, ou o registro explícito
+    de que bases avaliadas servem somente a testes técnicos;
+    \item tabelas comparativas entre o baseline clássico, ResNet-50, EfficientNet-B0 e ViT-B/16 sob as
+    mesmas divisões por pessoa;
+    \item uma ablação dos descritores \texttt{classic}, \texttt{color} e de sua combinação, com
+    resultados separados por condição fotométrica;
+    \item artefatos auditáveis de execução, incluindo atribuições de \textit{folds}, predições,
+    métricas e configurações;
+    \item uma conclusão crítica sobre a persistência ou ausência de associação fora da base histórica,
+    sem converter desempenho computacional em validação da iridologia ou recomendação diagnóstica.
+\end{itemize}
+
+% ====================== Referências ======================
+\newpage
+\begin{thebibliography}{99}
+
+\bibitem[Anap et al.(2025)]{AnapEtAl2025ICEC2NT}
+Anap, M.; Bongulwar, M.; Chaskar, U.
+\newblock Conventional Neural Network and Support Vector Machine for the Detection of Diabetes Mellitus.
+\newblock \emph{2025 International Conference on Electronics and Computing, Communication Networking Automation Technologies (ICEC2NT)}, p. 1--8, 2025.
+
+\bibitem[Avhad e Bakal(2025)]{AvhadBakal2025BSPC}
+Avhad, V. V.; Bakal, J. W.
+\newblock An advanced deep learning model for iridology based disease diagnosis using Pyramid network driven iris segmentation.
+\newblock \emph{Biomedical Signal Processing and Control}, 105:107595, 2025.
+
+\bibitem[Dosovitskiy et al.(2021)]{Dosovitskiy2021ViT}
+Dosovitskiy, A. et al.
+\newblock An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale.
+\newblock \emph{ICLR}, 2021.
+
+\bibitem[Ernst(2000)]{Ernst2000ArchOphthalmol}
+Ernst, E.
+\newblock Iridology: a systematic review.
+\newblock \emph{Archives of Ophthalmology}, 118(1):120--121, 2000.
+
+\bibitem[He et al.(2016)]{He2016ResNet}
+He, K.; Zhang, X.; Ren, S.; Sun, J.
+\newblock Deep Residual Learning for Image Recognition.
+\newblock \emph{CVPR}, p. 770--778, 2016.
+
+\bibitem[Knipschild(1988)]{Knipschild1988BMJ}
+Knipschild, P.
+\newblock Looking for gall bladder disease in the patient's iris.
+\newblock \emph{BMJ}, 297(6663):1578--1581, 1988.
+
+\bibitem[Önal et al.(2022)]{OnalEtAl2022MTA}
+Önal, M. N.; Güraksin, G. E.; Duman, R.
+\newblock Convolutional neural network-based diabetes diagnostic system via iridology technique.
+\newblock \emph{Multimedia Tools and Applications}, 82(1):173--194, 2022.
+
+\bibitem[Samant e Agarwal(2018)]{SamantAgarwal2018CMPB}
+Samant, P.; Agarwal, R.
+\newblock Machine learning techniques for medical diagnosis of diabetes using iris images.
+\newblock \emph{Computer Methods and Programs in Biomedicine}, 157:121--128, 2018.
+
+\bibitem[Simon et al.(1979)]{Simon1979JAMA}
+Simon, A.; Worthen, D. M.; Mitas, J. A.
+\newblock An evaluation of iridology.
+\newblock \emph{JAMA}, 242(13):1385--1389, 1979.
+
+\bibitem[Sruthi et al.(2022)]{SruthiEtAl2022IJPRAI}
+Sruthi, K.; Vijayakumar, J.; Thavamani, S.
+\newblock Deep Learning-Based Verification of Iridology in Diagnosing Type II Diabetes Mellitus.
+\newblock \emph{International Journal of Pattern Recognition and Artificial Intelligence}, 36(11), 2022.
+
+\bibitem[Stricker e Orengo(1995)]{Stricker1995ColorMoments}
+Stricker, M.; Orengo, M.
+\newblock Similarity of color images.
+\newblock \emph{SPIE Storage and Retrieval for Image and Video Databases III}, v. 2420, p. 381--392, 1995.
+
+\bibitem[Tan e Le(2019)]{Tan2019EfficientNet}
+Tan, M.; Le, Q. V.
+\newblock EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks.
+\newblock \emph{ICML}, p. 6105--6114, 2019.
+
+\bibitem[Taghiyev et al.(2024)]{TaghiyevEtAl2024AICT}
+Taghiyev, F.; Mammadli, A.; Guliyeva, L.; Al-Dayyeni, W. S.
+\newblock Diabetes Detection Based on Iridology.
+\newblock \emph{2024 IEEE 18th International Conference on Application of Information and Communication Technologies (AICT)}, p. 1--11, 2024.
+
+\bibitem[Zech et al.(2018)]{Zech2018}
+Zech, J. R.; Badgeley, M. A.; Liu, M.; Costa, A. B.; Titano, J. J.; Oermann, E. K.
+\newblock Variable generalization performance of a deep learning model to detect pneumonia in chest radiographs: A cross-sectional study.
+\newblock \emph{PLOS Medicine}, 15(11):e1002683, 2018.
+
+\end{thebibliography}
+
+\newpage
+\section*{Declaração de uso de Inteligência Artificial}
+\addcontentsline{toc}{section}{Declaração de uso de Inteligência Artificial}
+\noindent Declara-se que, na elaboração do presente projeto, foram utilizadas ferramentas de Inteligência Artificial generativa como apoio à redação, à revisão textual e à formatação de figuras e referências em \LaTeX. A concepção científica, as hipóteses, a metodologia e a interpretação dos resultados são de inteira responsabilidade do(a) autor(a), que revisou e validou criticamente todo o conteúdo produzido.
+
+\end{document}
