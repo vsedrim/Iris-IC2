@@ -26,11 +26,15 @@ def prepare_command(args: argparse.Namespace) -> None:
 
 
 def prepare_external_command(args: argparse.Namespace) -> None:
-    dataset = prepare_external_manifest(args.manifest, args.output, args.dataset_source)
+    dataset = prepare_external_manifest(
+        args.manifest, args.output, args.dataset_source, feasibility=args.feasibility
+    )
     print(
         f"Prepared {len(dataset.images)} samples from {dataset.metadata['dataset_name']} "
         f"({dataset.metadata['dataset_sha256']}) in {args.output}"
     )
+    if args.feasibility:
+        print("Provisional cohort: only the feasibility mode of the evaluation accepts it")
 
 
 def extract_command(args: argparse.Namespace) -> None:
@@ -75,8 +79,10 @@ def deep_command(args: argparse.Namespace) -> None:
         args.learning_rate,
         not args.no_pretrained,
         args.device,
+        args.feasibility,
     )
-    print(f"Wrote {len(result.metrics)} deep fold-level evaluations to {args.output}")
+    label = "feasibility (preliminary)" if args.feasibility else "deep"
+    print(f"Wrote {len(result.metrics)} {label} fold-level evaluations to {args.output}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -115,6 +121,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--dataset-source",
         required=True,
         help="Dataset citation, DOI, URL, or controlled-cohort source identifier",
+    )
+    external_parser.add_argument(
+        "--feasibility",
+        action="store_true",
+        help=(
+            "Prepare a cohort that cannot meet the external-validation contract (eye may be U); "
+            "the output is marked provisional"
+        ),
     )
     external_parser.set_defaults(handler=prepare_external_command)
 
@@ -184,6 +198,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-pretrained",
         action="store_true",
         help="Disable ImageNet initialization for smoke tests or ablation only",
+    )
+    deep_parser.add_argument(
+        "--feasibility",
+        action="store_true",
+        help=(
+            "Run a clearly labelled feasibility study on a cohort without verified labels; "
+            "person identity is still required and every output is stamped as preliminary"
+        ),
     )
     deep_parser.set_defaults(handler=deep_command)
     return parser

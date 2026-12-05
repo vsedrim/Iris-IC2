@@ -18,7 +18,14 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from torchvision import models, transforms
 
-from iris_ic2.data import IrisDataset, require_evaluation_basis, sha256_file
+from iris_ic2.data import (
+    FEASIBILITY_EVIDENCE_LEVEL,
+    VERIFIED_EVIDENCE_LEVEL,
+    IrisDataset,
+    require_evaluation_basis,
+    require_feasibility_basis,
+    sha256_file,
+)
 from iris_ic2.evaluation import METRIC_COLUMNS, classification_metrics, create_grouped_folds
 from iris_ic2.features import PHOTOMETRIC_VARIANTS, apply_photometric_variant
 
@@ -228,9 +235,19 @@ def evaluate_deep_models(
     learning_rate: float,
     pretrained: bool,
     device_name: str,
+    feasibility: bool = False,
 ) -> DeepEvaluationResult:
+    """Train and test each architecture on person-grouped folds.
+
+    ``feasibility=True`` accepts a cohort whose labels are not verified (person identity is
+    still required) and stamps every output row as a preliminary feasibility result.
+    """
     dataset.validate()
-    require_evaluation_basis(dataset)
+    if feasibility:
+        require_feasibility_basis(dataset)
+    else:
+        require_evaluation_basis(dataset)
+    evidence_level = FEASIBILITY_EVIDENCE_LEVEL if feasibility else VERIFIED_EVIDENCE_LEVEL
     unknown_models = set(model_names) - set(DEEP_MODEL_NAMES)
     if unknown_models:
         raise ValueError(f"unknown deep models: {sorted(unknown_models)}")
@@ -301,6 +318,7 @@ def evaluate_deep_models(
                     row: dict[str, object] = {
                         "dataset_name": dataset.metadata["dataset_name"],
                         "dataset_sha256": dataset.metadata["dataset_sha256"],
+                        "evidence_level": evidence_level,
                         "model": model_name,
                         "variant": variant,
                         "seed": seed,
@@ -317,6 +335,7 @@ def evaluate_deep_models(
                     prediction_rows.extend(
                         {
                             "dataset_name": dataset.metadata["dataset_name"],
+                            "evidence_level": evidence_level,
                             "sample_id": str(dataset.sample_ids[index]),
                             "person_id": str(dataset.person_ids[index]),
                             "label": int(dataset.labels[index]),
@@ -337,7 +356,7 @@ def evaluate_deep_models(
     predictions = pd.DataFrame(prediction_rows)
     fold_assignments = pd.concat(assignment_frames, ignore_index=True)
     summary = metrics.groupby(
-        ["dataset_name", "dataset_sha256", "model", "variant"], as_index=False
+        ["dataset_name", "dataset_sha256", "evidence_level", "model", "variant"], as_index=False
     ).agg(
         **{f"{metric}_mean": (metric, "mean") for metric in METRIC_COLUMNS},
         **{f"{metric}_std": (metric, "std") for metric in METRIC_COLUMNS},
@@ -361,9 +380,9 @@ def run_deep_evaluation(
     learning_rate: float,
     pretrained: bool,
     device_name: str,
+    feasibility: bool = False,
 ) -> DeepEvaluationResult:
     dataset = IrisDataset.load(dataset_path)
-    require_evaluation_basis(dataset)
     result = evaluate_deep_models(
         dataset,
         model_names,
@@ -375,6 +394,7 @@ def run_deep_evaluation(
         learning_rate,
         pretrained,
         device_name,
+        feasibility,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     result.metrics.to_csv(output_dir / "deep_metrics_by_fold.csv", index=False)
@@ -393,6 +413,9 @@ def run_deep_evaluation(
         "dataset_sha256": dataset.metadata["dataset_sha256"],
         "dataset_source": dataset.metadata["dataset_source"],
         "dataset_metadata": dataset.metadata,
+        "evidence_level": (
+            FEASIBILITY_EVIDENCE_LEVEL if feasibility else VERIFIED_EVIDENCE_LEVEL
+        ),
         "models": list(model_names),
         "variants": list(variants),
         "seeds": list(seeds),

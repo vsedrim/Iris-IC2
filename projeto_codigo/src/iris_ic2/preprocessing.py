@@ -9,7 +9,10 @@ import numpy as np
 import pandas as pd
 
 from iris_ic2.data import (
+    EXTERNAL_VALIDATION_ROLE,
+    FEASIBILITY_ROLE,
     PROVIDED_IDENTITY_STATUS,
+    UNKNOWN_EYE,
     UNVERIFIED_CLINICAL_LABEL_STATUS,
     VERIFIED_CLINICAL_LABEL_STATUS,
     DatasetValidationError,
@@ -20,6 +23,29 @@ from iris_ic2.data import (
 
 MIN_SEGMENTATION_QUALITY = 0.30
 MIN_ANNULUS_WIDTH_PIXELS = 3.0
+
+# Segmentation runs on a reduced copy of the photograph, so its radii, blurs and thresholds
+# mean the same thing whatever the camera resolution; circles are mapped back afterwards.
+WORKING_MAX_SIDE = 640
+COARSE_MAX_SIDE = 240
+# Limbus: only the lateral arcs are read, because the lids cover the top and the bottom.
+LIMBUS_HALF_ARC = np.deg2rad(40.0)
+# Reflections of the light source: saturated blobs smaller than this fraction of the image.
+HIGHLIGHT_LEVEL = 200
+HIGHLIGHT_MAX_EXTENT = 0.08
+HIGHLIGHT_GLOW = 1.25
+# Pupil, in units of the iris radius. The top quarter of the circle is not read (upper lid).
+PUPIL_MIN_RADIUS = 0.12
+PUPIL_MAX_EXTENT = 0.90
+PUPIL_CENTER_REACH = 0.18
+PUPIL_ARC = (np.deg2rad(-45.0), np.deg2rad(225.0))
+PUPIL_SECTORS = 6
+PUPIL_MIN_SECTORS = 4
+PUPIL_INNERMOST_FRACTION = 0.5
+PUPIL_CHROMA_WEIGHT = 2.0
+# Edge contrast, in grey levels on the working copy, at which quality reaches the minimum.
+MIN_LIMBUS_STEP = 12.0
+MIN_PUPIL_STEP = 20.0
 REQUIRED_MANIFEST_COLUMNS = (
     "dataset_name",
     "sample_id",
@@ -56,232 +82,313 @@ def _circle_contour(circle: Circle, point_count: int = 720) -> np.ndarray:
     return points.astype(np.float32).reshape(-1, 1, 2)
 
 
-def _detect_pupil(gray: np.ndarray) -> tuple[Circle, np.ndarray, float]:
-    height, width = gray.shape
-    blurred = cv2.GaussianBlur(gray, (9, 9), 0)
-    otsu_threshold, _ = cv2.threshold(
-        blurred, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU
-    )
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    image_center = np.asarray([width / 2, height / 2], dtype=np.float32)
-    max_radius = min(height, width) * 0.28
-    candidates: list[tuple[float, Circle, np.ndarray, float]] = []
-    thresholds = {
-        float(np.percentile(blurred, percentile)) for percentile in (3, 5, 10, 15, 20)
-    }
-    thresholds.add(min(float(otsu_threshold), float(np.percentile(blurred, 30))))
-
-    for threshold in sorted(thresholds):
-        mask = np.where(blurred <= threshold, 255, 0).astype(np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        for contour in contours:
-            area = cv2.contourArea(contour)
-            if area < 50:
-                continue
-            (x, y), radius = cv2.minEnclosingCircle(contour)
-            if radius < 4 or radius > max_radius:
-                continue
-            center_distance = np.linalg.norm(np.asarray([x, y]) - image_center) / min(
-                height, width
-            )
-            contour_mask = np.zeros_like(gray)
-            cv2.drawContours(contour_mask, [contour], -1, 255, thickness=cv2.FILLED)
-            pupil_intensity = float(cv2.mean(gray, mask=contour_mask)[0])
-            outer_mask = np.zeros_like(gray)
-            cv2.circle(
-                outer_mask,
-                (int(round(x)), int(round(y))),
-                int(round(radius * 1.35)),
-                255,
-                thickness=cv2.FILLED,
-            )
-            ring_mask = cv2.subtract(outer_mask, contour_mask)
-            surrounding_intensity = float(cv2.mean(gray, mask=ring_mask)[0])
-            contrast_quality = float(
-                np.clip((surrounding_intensity - pupil_intensity) / 80.0, 0.0, 1.0)
-            )
-            centrality_quality = float(np.clip(1.0 - center_distance / 0.35, 0.0, 1.0))
-            quality = 0.75 * contrast_quality + 0.25 * centrality_quality
-            score = pupil_intensity / 255.0 + 0.8 * center_distance
-            candidates.append((score, Circle(x, y, radius), contour, quality))
-
-    if not candidates:
-        raise DatasetValidationError("pupil segmentation found no plausible dark region")
-    _, circle, contour, quality = min(candidates, key=lambda item: item[0])
-    return circle, contour.astype(np.float32), quality
+def _resize_to_max_side(image: np.ndarray, max_side: int) -> tuple[np.ndarray, float]:
+    height, width = image.shape[:2]
+    scale = max(height, width) / max_side
+    if scale <= 1.0:
+        return image, 1.0
+    size = (max(1, int(round(width / scale))), max(1, int(round(height / scale))))
+    return cv2.resize(image, size, interpolation=cv2.INTER_AREA), scale
 
 
-def _fit_circle(points: np.ndarray) -> Circle:
-    x = points[:, 0].astype(np.float64)
-    y = points[:, 1].astype(np.float64)
-    design = np.column_stack([2 * x, 2 * y, np.ones(len(points))])
-    target = x**2 + y**2
-    center_x, center_y, constant = np.linalg.lstsq(design, target, rcond=None)[0]
-    radius_squared = constant + center_x**2 + center_y**2
-    if radius_squared <= 0:
-        raise DatasetValidationError("circle fit produced a non-positive radius")
-    return Circle(float(center_x), float(center_y), float(np.sqrt(radius_squared)))
+def _arc_values(
+    image: np.ndarray,
+    centers_x: np.ndarray,
+    center_y: float,
+    radii: np.ndarray,
+    angles: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample arcs for every (centre x, radius): values (..., angles[, channels]), in-image mask."""
+    height, width = image.shape[:2]
+    x = np.rint(
+        centers_x[:, None, None] + radii[None, :, None] * np.cos(angles)[None, None, :]
+    ).astype(np.intp)
+    y = np.rint(center_y + radii[None, :, None] * np.sin(angles)[None, None, :]).astype(np.intp)
+    y = np.broadcast_to(y, x.shape)
+    inside = (x >= 0) & (x < width) & (y >= 0) & (y < height)
+    return image[np.clip(y, 0, height - 1), np.clip(x, 0, width - 1)], inside
 
 
-def _sample_gradient_ring(
-    gradient: np.ndarray,
-    center_x: float,
+def _arc_means(
+    image: np.ndarray,
+    centers_x: np.ndarray,
     center_y: float,
     radii: np.ndarray,
     angles: np.ndarray,
 ) -> np.ndarray:
-    height, width = gradient.shape
-    x = np.rint(center_x + radii[:, None] * np.cos(angles)).astype(int)
-    y = np.rint(center_y + radii[:, None] * np.sin(angles)).astype(int)
-    x = np.clip(x, 0, width - 1)
-    y = np.clip(y, 0, height - 1)
-    return gradient[y, x]
+    """Mean intensity on an arc; NaN when more than a fifth of the arc leaves the image."""
+    values, inside = _arc_values(image, centers_x, center_y, radii, angles)
+    means = values.mean(axis=2)
+    means[inside.mean(axis=2) < 0.8] = np.nan
+    return means
 
 
-def _closed_iris_boundary(
-    gray: np.ndarray,
-    gradient: np.ndarray,
-    pupil: Circle,
-    minimum_radius: float,
-    maximum_radius: float,
-) -> tuple[Circle, np.ndarray, float] | None:
-    blurred = cv2.GaussianBlur(gray, (7, 7), 0)
-    median = float(np.median(blurred))
-    edges = cv2.Canny(
-        blurred,
-        threshold1=max(10, int(0.5 * median)),
-        threshold2=max(30, int(1.2 * median)),
+def _outward_step(profile: np.ndarray, lag: int) -> np.ndarray:
+    """Intensity gained when crossing each radius outwards (axis 1 is the radius)."""
+    step = np.full(profile.shape, np.nan, dtype=np.float32)
+    step[:, lag:-lag] = profile[:, 2 * lag :] - profile[:, : -2 * lag]
+    return step
+
+
+def _small_bright_blobs(brightness: np.ndarray, region: np.ndarray | None) -> np.ndarray:
+    """Saturated blobs small enough to be reflections of the light source; label 0 is empty."""
+    saturated = brightness >= HIGHLIGHT_LEVEL
+    if region is not None:
+        saturated &= region
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(
+        saturated.astype(np.uint8), connectivity=8
     )
-    edges = cv2.morphologyEx(
-        edges,
-        cv2.MORPH_CLOSE,
-        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)),
+    extent = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+    small = extent <= HIGHLIGHT_MAX_EXTENT * max(brightness.shape)
+    small[0] = False
+    return np.where(small[labels], extent[labels], 0)
+
+
+def _search_limbus(
+    channel: np.ndarray,
+    centers_x: np.ndarray,
+    centers_y: np.ndarray,
+    radii: np.ndarray,
+    lag: int,
+    samples_per_side: int,
+) -> tuple[float, Circle | None]:
+    """Strongest dark-to-bright step present on both lateral arcs (Daugman's operator)."""
+    right = np.linspace(-LIMBUS_HALF_ARC, LIMBUS_HALF_ARC, samples_per_side)
+    left = right + np.pi
+    best_score: float = -np.inf
+    best_circle: Circle | None = None
+    for center_y in centers_y:
+        step_right = _outward_step(_arc_means(channel, centers_x, center_y, radii, right), lag)
+        step_left = _outward_step(_arc_means(channel, centers_x, center_y, radii, left), lag)
+        score = np.minimum(step_right, step_left)
+        score = np.where(np.isnan(score), -np.inf, score)
+        column, row = divmod(int(np.argmax(score)), score.shape[1])
+        if score[column, row] > best_score:
+            best_score = float(score[column, row])
+            best_circle = Circle(float(centers_x[column]), float(center_y), float(radii[row]))
+    return best_score, best_circle
+
+
+def _detect_iris(work_rgb: np.ndarray) -> tuple[Circle, float]:
+    """Iris outer boundary on the working copy: coarse grid search, then local refinement.
+
+    The search reads the minimum over the colour channels, in which the sclera is the only
+    bright tissue whatever the iris colour.
+    """
+    blobs = _small_bright_blobs(work_rgb.min(axis=2), None)
+    if blobs.any():
+        margin = max(3, int(round(0.03 * max(work_rgb.shape[:2]))) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin, margin))
+        mask = cv2.dilate((blobs > 0).astype(np.uint8), kernel)
+        work_rgb = cv2.inpaint(work_rgb, mask, 5, cv2.INPAINT_TELEA)
+    sclera = work_rgb.min(axis=2)
+
+    coarse, coarse_scale = _resize_to_max_side(sclera, COARSE_MAX_SIDE)
+    coarse = cv2.GaussianBlur(coarse.astype(np.float32), (0, 0), 1.5)
+    height, width = coarse.shape
+    longest = max(height, width)
+    _, circle = _search_limbus(
+        coarse,
+        np.arange(0.2 * width, 0.8 * width, 2.0),
+        np.arange(0.2 * height, 0.8 * height, 2.0),
+        np.arange(0.10 * longest, 0.48 * longest, 1.0),
+        lag=2,
+        samples_per_side=16,
     )
-    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
-    candidates: list[tuple[float, Circle, np.ndarray, float]] = []
-    strong_gradient = float(np.quantile(gradient, 0.95)) + 1e-6
-    for contour in contours:
-        if len(contour) < 40:
-            continue
-        if cv2.pointPolygonTest(contour, (pupil.x, pupil.y), False) < 0:
-            continue
-        points = contour.reshape(-1, 2).astype(np.float32)
-        circle = _fit_circle(points)
-        if not minimum_radius <= circle.radius <= maximum_radius:
-            continue
-        if np.hypot(circle.x - pupil.x, circle.y - pupil.y) > pupil.radius * 1.5:
-            continue
-        height, width = gray.shape
-        coordinates = np.rint(points).astype(int)
-        x = np.clip(coordinates[:, 0], 0, width - 1)
-        y = np.clip(coordinates[:, 1], 0, height - 1)
-        edge_support = float(np.mean(gradient[y, x]))
-        edge_quality = float(np.clip(edge_support / strong_gradient, 0.0, 1.0))
-        candidates.append(
-            (edge_support + 0.2 * circle.radius, circle, contour.astype(np.float32), edge_quality)
-        )
-    if not candidates:
-        return None
-    _, circle, contour, edge_quality = max(candidates, key=lambda item: item[0])
-    return circle, contour, edge_quality
+    if circle is None:
+        raise DatasetValidationError("iris search found no lateral dark-to-bright boundary")
 
-
-def _detect_iris(gray: np.ndarray, pupil: Circle) -> tuple[Circle, np.ndarray, float]:
-    height, width = gray.shape
-    gradient_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-    gradient_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    gradient = cv2.magnitude(gradient_x, gradient_y)
-    minimum_radius = max(pupil.radius * 1.45, pupil.radius + 5)
-    border_limit = min(pupil.x, width - pupil.x, pupil.y, height - pupil.y)
-    maximum_radius = min(border_limit * 0.98, pupil.radius * 5.0)
-    closed_boundary = _closed_iris_boundary(
-        gray, gradient, pupil, minimum_radius, maximum_radius
+    fine = cv2.GaussianBlur(sclera.astype(np.float32), (0, 0), 2.0)
+    x, y, radius = (value * coarse_scale for value in (circle.x, circle.y, circle.radius))
+    reach = 2.5 * coarse_scale
+    score, refined = _search_limbus(
+        fine,
+        np.arange(x - reach, x + reach + 0.5, 1.0),
+        np.arange(y - reach, y + reach + 0.5, 1.0),
+        np.arange(0.88 * radius, 1.12 * radius, 0.5),
+        lag=4,
+        samples_per_side=40,
     )
-    if closed_boundary is not None:
-        return closed_boundary
+    if refined is None:
+        raise DatasetValidationError("iris boundary could not be refined inside the image")
+    return refined, score
 
-    search_angles = np.linspace(0, 2 * np.pi, 360, endpoint=False)
-    maximum_offset = max(3.0, pupil.radius * 0.30)
-    offsets = np.linspace(-maximum_offset, maximum_offset, 5)
-    candidates: list[tuple[float, float, float, float]] = []
-    all_scores: list[float] = []
 
-    for offset_x in offsets:
-        for offset_y in offsets:
-            center_x = pupil.x + offset_x
-            center_y = pupil.y + offset_y
-            current_border_limit = min(
-                center_x, width - center_x, center_y, height - center_y
-            )
-            current_maximum = min(current_border_limit * 0.98, pupil.radius * 5.0)
-            if current_maximum <= minimum_radius:
-                continue
-            radii = np.arange(
-                int(np.ceil(minimum_radius)), int(np.floor(current_maximum)) + 1, 2
-            )
-            samples = _sample_gradient_ring(
-                gradient, center_x, center_y, radii, search_angles
-            )
-            scores = np.quantile(samples, 0.90, axis=1)
-            all_scores.extend(scores.tolist())
-            best_index = int(np.argmax(scores))
-            center_penalty = 0.02 * np.hypot(offset_x, offset_y) / pupil.radius
-            candidates.append(
-                (
-                    float(scores[best_index] - center_penalty),
-                    center_x,
-                    center_y,
-                    float(radii[best_index]),
-                )
-            )
+def _innermost_strong_radius(envelope: np.ndarray) -> int:
+    """Index of the innermost local maximum reaching a fraction of the strongest edge.
 
-    if not candidates:
-        raise DatasetValidationError("iris radius search range is empty")
-    best_score, center_x, center_y, approximate_radius = max(candidates)
-    boundary_angles = np.linspace(0, 2 * np.pi, 720, endpoint=False)
-    radius_window = max(5, int(round(approximate_radius * 0.10)))
-    boundary_radii = np.arange(
-        max(int(minimum_radius), int(round(approximate_radius)) - radius_window),
-        int(round(approximate_radius)) + radius_window + 1,
+    The pupil margin is the innermost circular edge. The collarette or a pale outer zone of
+    the iris can be sharper; without this rule they would be taken for the pupil.
+    """
+    padded = np.concatenate([envelope[:1], envelope, envelope[-1:]])
+    smooth = np.median(np.stack([padded[:-2], padded[1:-1], padded[2:]]), axis=0)
+    top = float(smooth.max())
+    for index in range(1, smooth.size - 1):
+        if (
+            smooth[index] >= PUPIL_INNERMOST_FRACTION * top
+            and smooth[index] >= smooth[index - 1]
+            and smooth[index] >= smooth[index + 1]
+        ):
+            return index
+    return int(np.argmax(smooth))
+
+
+def _search_pupil(
+    features: np.ndarray,
+    ignore: np.ndarray,
+    iris: Circle,
+    centers_x: np.ndarray,
+    centers_y: np.ndarray,
+    radii: np.ndarray,
+    lag: int,
+    samples_per_sector: int,
+    innermost: bool,
+) -> tuple[float, Circle | None]:
+    """Circular edge inside the iris: for each radius the best centre, then the radius.
+
+    ``features`` holds R, G, B and chroma. A dark pupil brightens outwards in every channel.
+    An opaque (cataract) pupil is grey and can be brighter than a brown iris, but it is less
+    colourful, so chroma rises outwards. The edge must be present all around: the arc is cut
+    into sectors and a circle scores as its weakest sector, so a circle that only crosses the
+    pupil margin scores nothing. Pixels in ``ignore`` (reflections and their glow) are never
+    read, and a sector made mostly of them is dropped.
+    """
+    if radii.size <= 2 * lag:
+        return -np.inf, None
+    angles = np.linspace(
+        PUPIL_ARC[0], PUPIL_ARC[1], PUPIL_SECTORS * samples_per_sector, endpoint=False
     )
-    boundary_samples = _sample_gradient_ring(
-        gradient, center_x, center_y, boundary_radii, boundary_angles
+    weights = (~ignore).astype(np.float32)
+    cube = np.full((centers_y.size, centers_x.size, radii.size), -np.inf, dtype=np.float32)
+    for row, center_y in enumerate(centers_y):
+        values, inside = _arc_values(features, centers_x, center_y, radii, angles)
+        usable, _ = _arc_values(weights, centers_x, center_y, radii, angles)
+        usable = usable * inside
+        sector_shape = values.shape[:2] + (PUPIL_SECTORS, samples_per_sector)
+        counts = usable.reshape(sector_shape).sum(axis=3)
+        sums = (values * usable[..., None]).reshape((*sector_shape, values.shape[-1])).sum(axis=3)
+        means = sums / np.maximum(counts, 1.0)[..., None]
+        means[counts < 0.5 * samples_per_sector] = np.nan
+        step = np.full(means.shape, np.nan, dtype=np.float32)
+        step[:, lag:-lag] = means[:, 2 * lag :] - means[:, : -2 * lag]
+        sector_score = np.maximum(step[..., :3].sum(axis=3), PUPIL_CHROMA_WEIGHT * step[..., 3])
+        valid = np.isfinite(sector_score)
+        score = np.where(valid, sector_score, np.inf).min(axis=2)
+        score[valid.sum(axis=2) < PUPIL_MIN_SECTORS] = -np.inf
+        offset = np.hypot(centers_x - iris.x, center_y - iris.y)
+        score[offset[:, None] + radii[None, :] > PUPIL_MAX_EXTENT * iris.radius] = -np.inf
+        cube[row] = score
+
+    flat = cube.reshape(-1, radii.size)
+    envelope = flat.max(axis=0)
+    finite = np.isfinite(envelope)
+    if not finite.any():
+        return -np.inf, None
+    envelope = np.where(finite, envelope, envelope[finite].min())
+    index = _innermost_strong_radius(envelope) if innermost else int(np.argmax(envelope))
+    row, column = divmod(int(np.argmax(flat[:, index])), centers_x.size)
+    circle = Circle(float(centers_x[column]), float(centers_y[row]), float(radii[index]))
+    return float(flat[:, index].max()), circle
+
+
+def _pupil_features(work_rgb: np.ndarray) -> np.ndarray:
+    rgb = work_rgb.astype(np.float32)
+    return np.dstack([rgb, rgb.max(axis=2) - rgb.min(axis=2)])
+
+
+def _detect_pupil(work_rgb: np.ndarray, iris: Circle) -> tuple[Circle, float]:
+    """Pupil inside the iris disc on the working copy: coarse search, then local refinement."""
+    height, width = work_rgb.shape[:2]
+    grid_y, grid_x = np.ogrid[:height, :width]
+    disc = np.hypot(grid_x - iris.x, grid_y - iris.y) <= iris.radius
+    blobs = _small_bright_blobs(work_rgb.min(axis=2), disc)
+    ignore = np.zeros((height, width), dtype=bool)
+    if blobs.any():
+        # The glow around a reflection is about as wide as its saturated core.
+        largest = HIGHLIGHT_MAX_EXTENT * max(height, width)
+        margin = int(np.clip(HIGHLIGHT_GLOW * blobs.max(), 4, largest))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1))
+        ignore = cv2.dilate((blobs > 0).astype(np.uint8), kernel).astype(bool)
+
+    coarse_rgb, coarse_scale = _resize_to_max_side(work_rgb, COARSE_MAX_SIDE)
+    coarse_ignore = cv2.resize(
+        ignore.astype(np.uint8),
+        (coarse_rgb.shape[1], coarse_rgb.shape[0]),
+        interpolation=cv2.INTER_NEAREST,
+    ).astype(bool)
+    coarse = cv2.GaussianBlur(_pupil_features(coarse_rgb), (0, 0), 1.0)
+    coarse_iris = Circle(iris.x / coarse_scale, iris.y / coarse_scale, iris.radius / coarse_scale)
+    reach = PUPIL_CENTER_REACH * coarse_iris.radius
+    coarse_radii = np.arange(
+        PUPIL_MIN_RADIUS * coarse_iris.radius, PUPIL_MAX_EXTENT * coarse_iris.radius, 1.0
     )
-    selected_radii = boundary_radii[np.argmax(boundary_samples, axis=0)].astype(np.float32)
-    selected_radii = cv2.GaussianBlur(
-        np.concatenate([selected_radii[-8:], selected_radii, selected_radii[:8]])[None, :],
-        (17, 1),
-        0,
-    )[0, 8:-8]
-    points = np.column_stack(
-        [
-            center_x + selected_radii * np.cos(boundary_angles),
-            center_y + selected_radii * np.sin(boundary_angles),
-        ]
-    ).astype(np.float32)
-    fitted_circle = _fit_circle(points)
-    score_array = np.asarray(all_scores, dtype=np.float32)
-    quality = best_score / (float(score_array.mean() + score_array.std()) + 1e-6)
-    return fitted_circle, points.reshape(-1, 1, 2), float(np.clip(quality / 2.0, 0.0, 1.0))
+    _, circle = _search_pupil(
+        coarse,
+        coarse_ignore,
+        coarse_iris,
+        np.arange(coarse_iris.x - reach, coarse_iris.x + reach + 0.5, 1.0),
+        np.arange(coarse_iris.y - reach, coarse_iris.y + reach + 0.5, 1.0),
+        coarse_radii,
+        lag=2,
+        samples_per_sector=6,
+        innermost=True,
+    )
+    if circle is None:
+        raise DatasetValidationError("pupil search found no circular edge inside the iris")
+
+    fine = cv2.GaussianBlur(_pupil_features(work_rgb), (0, 0), 1.5)
+    x, y, radius = (value * coarse_scale for value in (circle.x, circle.y, circle.radius))
+    reach = 2.0 * coarse_scale
+    score, refined = _search_pupil(
+        fine,
+        ignore,
+        iris,
+        np.arange(x - reach, x + reach + 0.5, 1.0),
+        np.arange(y - reach, y + reach + 0.5, 1.0),
+        np.arange(max(3.0, 0.85 * radius), 1.15 * radius, 0.5),
+        lag=3,
+        samples_per_sector=16,
+        innermost=False,
+    )
+    if refined is None:
+        raise DatasetValidationError("pupil boundary could not be refined inside the iris")
+    return refined, score
+
+
+def _to_source_pixels(circle: Circle, scale: float) -> Circle:
+    """Map a circle from the working copy back to pixel coordinates of the photograph."""
+    return Circle(
+        (circle.x + 0.5) * scale - 0.5, (circle.y + 0.5) * scale - 0.5, circle.radius * scale
+    )
+
+
+def locate_iris(image_rgb: np.ndarray) -> SegmentationResult:
+    """Measure the pupil and iris circles without applying the quality controls.
+
+    ``segment_iris`` is this measurement followed by ``validate_segmentation``. Auditing the
+    detector against reference geometry needs the circles of rejected photographs too.
+    """
+    if image_rgb.ndim != 3 or image_rgb.shape[2] != 3 or image_rgb.dtype != np.uint8:
+        raise DatasetValidationError("raw image must be an RGB uint8 array")
+    work, scale = _resize_to_max_side(image_rgb, WORKING_MAX_SIDE)
+    work_iris, limbus_step = _detect_iris(work)
+    work_pupil, pupil_step = _detect_pupil(work, work_iris)
+    pupil = _to_source_pixels(work_pupil, scale)
+    iris = _to_source_pixels(work_iris, scale)
+    quality = MIN_SEGMENTATION_QUALITY * min(
+        limbus_step / MIN_LIMBUS_STEP, pupil_step / MIN_PUPIL_STEP
+    )
+    return SegmentationResult(
+        pupil=pupil,
+        iris=iris,
+        pupil_contour=_circle_contour(pupil),
+        iris_contour=_circle_contour(iris),
+        quality=float(np.clip(quality, 0.0, 1.0)),
+    )
 
 
 def segment_iris(image_rgb: np.ndarray) -> SegmentationResult:
-    if image_rgb.ndim != 3 or image_rgb.shape[2] != 3 or image_rgb.dtype != np.uint8:
-        raise DatasetValidationError("raw image must be an RGB uint8 array")
-    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
-    pupil, pupil_contour, pupil_quality = _detect_pupil(gray)
-    iris, iris_contour, iris_quality = _detect_iris(gray, pupil)
-    if iris.radius <= pupil.radius:
-        raise DatasetValidationError("segmented iris must be larger than pupil")
-    segmentation = SegmentationResult(
-        pupil=pupil,
-        iris=iris,
-        pupil_contour=pupil_contour,
-        iris_contour=iris_contour,
-        quality=float(np.clip((pupil_quality + iris_quality) / 2.0, 0.0, 1.0)),
-    )
+    segmentation = locate_iris(image_rgb)
     validate_segmentation(segmentation, image_rgb.shape[:2])
     return segmentation
 
@@ -396,7 +503,7 @@ def _contour_radius_profile(
     return np.interp(target_angles, periodic_angles, periodic_radii).astype(np.float32)
 
 
-def _validated_manifest(manifest_path: Path) -> pd.DataFrame:
+def _validated_manifest(manifest_path: Path, feasibility: bool = False) -> pd.DataFrame:
     manifest = pd.read_csv(manifest_path)
     missing = set(REQUIRED_MANIFEST_COLUMNS) - set(manifest.columns)
     if missing:
@@ -434,8 +541,11 @@ def _validated_manifest(manifest_path: Path) -> pd.DataFrame:
         raise DatasetValidationError(f"people have conflicting labels: {people}")
 
     manifest["eye"] = manifest["eye"].str.upper()
-    if not manifest["eye"].isin(["L", "R"]).all():
-        raise DatasetValidationError("external manifest eye values must be L or R")
+    allowed_eyes = ["L", "R", UNKNOWN_EYE] if feasibility else ["L", "R"]
+    if not manifest["eye"].isin(allowed_eyes).all():
+        raise DatasetValidationError(
+            f"external manifest eye values must be {' or '.join(allowed_eyes)}"
+        )
     verification_values = manifest["diagnosis_verified"].astype(str).str.strip().str.lower()
     if not verification_values.isin(["true", "false"]).all():
         raise DatasetValidationError(
@@ -446,11 +556,17 @@ def _validated_manifest(manifest_path: Path) -> pd.DataFrame:
 
 
 def prepare_external_manifest(
-    manifest_path: Path, output_dir: Path, dataset_source: str
+    manifest_path: Path, output_dir: Path, dataset_source: str, feasibility: bool = False
 ) -> IrisDataset:
+    """Segment and normalize a manifest cohort.
+
+    ``feasibility=True`` prepares a cohort that cannot meet the external-validation contract
+    (laterality may be ``U``); the result is marked provisional and only the feasibility mode
+    of the evaluation commands accepts it.
+    """
     if not dataset_source.strip():
         raise DatasetValidationError("dataset_source must identify the cohort source")
-    manifest = _validated_manifest(manifest_path)
+    manifest = _validated_manifest(manifest_path, feasibility=feasibility)
     dataset_name = str(manifest["dataset_name"].iloc[0])
     base_dir = manifest_path.parent
 
@@ -464,6 +580,7 @@ def prepare_external_manifest(
     diagnosis_verified: list[bool] = []
     source_image_paths: list[str] = []
     source_image_hashes: list[str] = []
+    geometry: list[dict[str, object]] = []
     exclusions: list[dict[str, str]] = []
 
     for _, row in manifest.iterrows():
@@ -487,6 +604,18 @@ def prepare_external_manifest(
             diagnosis_verified.append(bool(row["diagnosis_verified"]))
             source_image_paths.append(str(image_path.resolve()))
             source_image_hashes.append(sha256_file(image_path))
+            geometry.append(
+                {
+                    "sample_id": sample_id,
+                    "pupil_x": segmentation.pupil.x,
+                    "pupil_y": segmentation.pupil.y,
+                    "pupil_radius": segmentation.pupil.radius,
+                    "iris_x": segmentation.iris.x,
+                    "iris_y": segmentation.iris.y,
+                    "iris_radius": segmentation.iris.radius,
+                    "quality": segmentation.quality,
+                }
+            )
         except (DatasetValidationError, OSError, ValueError) as error:
             exclusions.append(
                 {"sample_id": sample_id, "image_path": str(image_path), "reason": str(error)}
@@ -509,6 +638,33 @@ def prepare_external_manifest(
         label_array,
         hash_array,
     )
+    metadata: dict[str, object] = {
+        "dataset_name": dataset_name,
+        "dataset_sha256": dataset_hash,
+        "dataset_source": dataset_source.strip(),
+        "source_manifest": str(manifest_path.resolve()),
+        "source_manifest_sha256": manifest_hash,
+        "dataset_role": FEASIBILITY_ROLE if feasibility else EXTERNAL_VALIDATION_ROLE,
+        "sample_count": len(images),
+        "excluded_count": len(exclusions),
+        "person_identity_status": PROVIDED_IDENTITY_STATUS,
+        "clinical_label_status": (
+            VERIFIED_CLINICAL_LABEL_STATUS
+            if bool(verified_array.all())
+            else UNVERIFIED_CLINICAL_LABEL_STATUS
+        ),
+        "positive_label_name": "dm2",
+        "negative_label_name": "control",
+        "diagnosis_sources": sorted(set(diagnosis_sources)),
+        "segmentation_method": (
+            "integro-differential circles on a 640-pixel working copy: lateral-arc limbus on "
+            "the minimum channel, innermost intensity-or-chroma edge for the pupil"
+        ),
+        "normalization": "Daugman-style rubber sheet, 201x720 RGB",
+    }
+    if feasibility:
+        metadata["provisional_only"] = True
+        metadata["unknown_eye_count"] = int(sum(eye == UNKNOWN_EYE for eye in eyes))
     dataset = IrisDataset(
         images=np.stack(images),
         labels=label_array,
@@ -520,29 +676,10 @@ def prepare_external_manifest(
         diagnosis_verified=verified_array,
         source_image_paths=np.asarray(source_image_paths),
         source_image_hashes=hash_array,
-        metadata={
-            "dataset_name": dataset_name,
-            "dataset_sha256": dataset_hash,
-            "dataset_source": dataset_source.strip(),
-            "source_manifest": str(manifest_path.resolve()),
-            "source_manifest_sha256": manifest_hash,
-            "dataset_role": "independent_external_validation",
-            "sample_count": len(images),
-            "excluded_count": len(exclusions),
-            "person_identity_status": PROVIDED_IDENTITY_STATUS,
-            "clinical_label_status": (
-                VERIFIED_CLINICAL_LABEL_STATUS
-                if bool(verified_array.all())
-                else UNVERIFIED_CLINICAL_LABEL_STATUS
-            ),
-            "positive_label_name": "dm2",
-            "negative_label_name": "control",
-            "diagnosis_sources": sorted(set(diagnosis_sources)),
-            "segmentation_method": "dark-region pupil plus radial-gradient iris boundary",
-            "normalization": "Daugman-style rubber sheet, 201x720 RGB",
-        },
+        metadata=metadata,
     )
     dataset.save(output_dir)
+    pd.DataFrame(geometry).to_csv(output_dir / "segmentation.csv", index=False)
     (output_dir / "exclusions.json").write_text(
         json.dumps(exclusions, indent=2), encoding="utf-8"
     )

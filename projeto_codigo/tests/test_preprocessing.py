@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import cv2
 import numpy as np
+import pytest
 
 from iris_ic2.preprocessing import (
     Circle,
@@ -9,6 +11,45 @@ from iris_ic2.preprocessing import (
     segment_iris,
     validate_segmentation,
 )
+
+
+def photographed_eye(pupil_color: tuple[int, int, int]) -> tuple[np.ndarray, Circle, Circle]:
+    """A photograph-like eye: lids over the iris, off-centre pupil, reflection with its glow."""
+    height, width = 1000, 1500
+    y, x = np.mgrid[:height, :width].astype(np.float32)
+    image = np.empty((height, width, 3), dtype=np.float32)
+    image[:] = (205, 150, 120)
+    fissure = ((x - 750) / 640) ** 2 + ((y - 510) / 250) ** 2 <= 1
+    image[fissure] = (228, 222, 214)
+    iris = Circle(760.0, 520.0, 300.0)
+    pupil = Circle(772.0, 512.0, 120.0)
+    image[fissure & (np.hypot(x - iris.x, y - iris.y) <= iris.radius)] = (125, 72, 34)
+    image[fissure & (np.hypot(x - pupil.x, y - pupil.y) <= pupil.radius)] = pupil_color
+    reflection = np.hypot(x - (pupil.x - 85), y - (pupil.y + 85))
+    glow = np.clip(1.0 - reflection / 60.0, 0.0, 1.0)[..., None]
+    image = image + glow * (255.0 - image)
+    image[reflection <= 18] = 255
+    image = cv2.GaussianBlur(image, (0, 0), 2.0)
+    return np.rint(image).astype(np.uint8), pupil, iris
+
+
+@pytest.mark.parametrize(
+    "pupil_color",
+    [(12, 12, 12), (110, 115, 95)],
+    ids=["dark pupil", "opaque pupil brighter than the iris"],
+)
+def test_segment_photograph_with_lids_reflection_and_opaque_pupil(
+    pupil_color: tuple[int, int, int],
+) -> None:
+    image, pupil, iris = photographed_eye(pupil_color)
+
+    segmentation = segment_iris(image)
+
+    tolerance = 0.05 * iris.radius
+    assert abs(segmentation.iris.radius - iris.radius) < tolerance
+    assert np.hypot(segmentation.iris.x - iris.x, segmentation.iris.y - iris.y) < tolerance
+    assert abs(segmentation.pupil.radius - pupil.radius) < tolerance
+    assert np.hypot(segmentation.pupil.x - pupil.x, segmentation.pupil.y - pupil.y) < tolerance
 
 
 def synthetic_eye(

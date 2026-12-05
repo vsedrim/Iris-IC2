@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
+
+from iris_ic2.data import DatasetValidationError, IrisDataset
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("torchvision")
@@ -71,3 +74,64 @@ def test_frozen_batch_norm_stays_in_evaluation_mode() -> None:
 
     assert model.bn1.training is False
     assert model.layer4[0].bn1.training is True
+
+
+def unverified_cohort() -> IrisDataset:
+    generator = np.random.default_rng(7)
+    return IrisDataset(
+        images=generator.integers(0, 256, size=(8, 16, 48, 3), dtype=np.uint8),
+        labels=np.asarray([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.uint8),
+        dataset_names=np.full(8, "current-base"),
+        sample_ids=np.asarray([f"sample-{index}" for index in range(8)]),
+        person_ids=np.asarray([f"person-{index}" for index in range(8)]),
+        eyes=np.full(8, "U"),
+        diagnosis_sources=np.full(8, "authors_spreadsheet"),
+        diagnosis_verified=np.zeros(8, dtype=np.bool_),
+        source_image_paths=np.asarray([f"image-{index}.jpg" for index in range(8)]),
+        source_image_hashes=np.asarray([f"{index:064x}" for index in range(8)]),
+        metadata={
+            "dataset_name": "current-base",
+            "dataset_sha256": "d" * 64,
+            "dataset_source": "same source as the legacy archive",
+            "dataset_role": "preliminary_feasibility",
+            "provisional_only": True,
+            "person_identity_status": "provided_in_manifest",
+            "clinical_label_status": "unverified_diabetic_vs_control",
+        },
+    )
+
+
+def run_tiny_evaluation(dataset: IrisDataset, feasibility: bool):
+    return deep_module.evaluate_deep_models(
+        dataset,
+        model_names=("efficientnet_b0",),
+        variants=("original",),
+        seeds=(42,),
+        n_splits=2,
+        epochs=1,
+        batch_size=4,
+        learning_rate=1e-4,
+        pretrained=False,
+        device_name="cpu",
+        feasibility=feasibility,
+    )
+
+
+def test_unverified_cohort_runs_only_as_a_stamped_feasibility_study() -> None:
+    dataset = unverified_cohort()
+
+    with pytest.raises(DatasetValidationError, match="clinically sourced"):
+        run_tiny_evaluation(dataset, feasibility=False)
+    result = run_tiny_evaluation(dataset, feasibility=True)
+
+    assert len(result.metrics) == 2
+    for table in (result.metrics, result.predictions, result.summary):
+        assert set(table["evidence_level"]) == {"preliminary_feasibility"}
+
+
+def test_feasibility_study_still_requires_person_identity() -> None:
+    dataset = unverified_cohort()
+    dataset.metadata["person_identity_status"] = "unverified_source_row_proxy"
+
+    with pytest.raises(DatasetValidationError, match="real person identity"):
+        run_tiny_evaluation(dataset, feasibility=True)

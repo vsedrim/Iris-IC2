@@ -7,7 +7,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from iris_ic2.data import PROVIDED_IDENTITY_STATUS, DatasetValidationError, IrisDataset
+from iris_ic2.data import (
+    PROVIDED_IDENTITY_STATUS,
+    DatasetValidationError,
+    IrisDataset,
+    require_evaluation_basis,
+    require_feasibility_basis,
+)
 from iris_ic2.preprocessing import prepare_external_manifest
 
 
@@ -116,3 +122,39 @@ def test_unverified_manifest_is_prepared_but_not_evaluation_ready(tmp_path: Path
     dataset = prepare_external_manifest(path, tmp_path / "output", "controlled cohort")
 
     assert dataset.metadata["clinical_label_status"] == "unverified_diabetic_vs_control"
+
+
+def test_unknown_laterality_is_rejected_by_the_external_contract(tmp_path: Path) -> None:
+    manifest = base_manifest()
+    manifest["eye"] = ["L", "U"]
+    path = tmp_path / "manifest.csv"
+    manifest.to_csv(path, index=False)
+
+    with pytest.raises(DatasetValidationError, match="L or R"):
+        prepare_external_manifest(path, tmp_path / "output", "doi:example/cohort")
+
+
+def test_feasibility_cohort_is_provisional_and_only_passes_the_feasibility_gate(
+    tmp_path: Path,
+) -> None:
+    cv2.imwrite(str(tmp_path / "control.png"), synthetic_eye(34)[..., ::-1])
+    cv2.imwrite(str(tmp_path / "dm2.png"), synthetic_eye(42)[..., ::-1])
+    manifest = base_manifest()
+    manifest["eye"] = ["L", "U"]
+    path = tmp_path / "manifest.csv"
+    manifest.to_csv(path, index=False)
+
+    dataset = prepare_external_manifest(
+        path, tmp_path / "output", "same source as the legacy archive", feasibility=True
+    )
+
+    assert dataset.metadata["dataset_role"] == "preliminary_feasibility"
+    assert dataset.metadata["provisional_only"] is True
+    assert dataset.metadata["unknown_eye_count"] == 1
+    assert bool(dataset.diagnosis_verified.all())
+    with pytest.raises(DatasetValidationError, match="provisional"):
+        require_evaluation_basis(dataset)
+    require_feasibility_basis(dataset)
+    geometry = pd.read_csv(tmp_path / "output" / "segmentation.csv")
+    assert geometry["sample_id"].tolist() == dataset.sample_ids.tolist()
+    assert (geometry["iris_radius"] > geometry["pupil_radius"]).all()

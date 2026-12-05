@@ -19,6 +19,11 @@ UNVERIFIED_IDENTITY_STATUS = "unverified_source_row_proxy"
 PROVIDED_IDENTITY_STATUS = "provided_in_manifest"
 VERIFIED_CLINICAL_LABEL_STATUS = "verified_dm2_control"
 UNVERIFIED_CLINICAL_LABEL_STATUS = "unverified_diabetic_vs_control"
+EXTERNAL_VALIDATION_ROLE = "independent_external_validation"
+FEASIBILITY_ROLE = "preliminary_feasibility"
+VERIFIED_EVIDENCE_LEVEL = "verified_external_evaluation"
+FEASIBILITY_EVIDENCE_LEVEL = "preliminary_feasibility"
+UNKNOWN_EYE = "U"
 MAX_LEGACY_MEMBER_BYTES = 256 * 1024 * 1024
 MAX_LEGACY_COMPRESSION_RATIO = 50.0
 ALLOWED_PICKLE_GLOBALS = {
@@ -484,3 +489,13 @@ def require_verified_clinical_labels(dataset: IrisDataset) -> None:
 def require_evaluation_basis(dataset: IrisDataset) -> None:
     require_person_identity(dataset)
     require_verified_clinical_labels(dataset)
+    if dataset.metadata.get("provisional_only"):
+        raise DatasetValidationError(
+            "provisional datasets cannot support a verified evaluation; "
+            "only the feasibility mode accepts them"
+        )
+
+
+def require_feasibility_basis(dataset: IrisDataset) -> None:
+    """A feasibility run relaxes label verification and laterality, never person identity."""
+    require_person_identity(dataset)
