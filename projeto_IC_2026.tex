@@ -9,6 +9,7 @@
 % ---------------------- Pacotes ----------------------
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[portuguese]{babel}
 
 \usepackage{setspace}
@@ -102,7 +103,9 @@ ViT-B/16 sob \textit{transfer learning}; e (3)~avaliação de momentos de cor e 
 espaços HSV e LAB. Descritores clássicos de intensidade, LBP e Haralick permanecem como comparadores.
 O pacote \texttt{iris\_ic2} já implementa preparação da coorte externa, extração dos grupos
 \texttt{classic} e \texttt{color}, avaliação clássica e treinamento profundo. A execução científica é
-bloqueada quando identidade ou rótulos clínicos não estão verificados.
+bloqueada quando identidade ou rótulos clínicos não estão verificados. Enquanto a coorte externa não
+está disponível, o protocolo do Eixo~2 foi exercitado na base atual como estudo de viabilidade,
+relatado na Seção~\ref{sec:andamento} com os controles de aquisição que limitam a sua leitura.
 
 \vspace{0.3cm}
 \noindent\textbf{Palavras-chave:} diabetes mellitus tipo 2; íris; validação externa; aprendizado
@@ -267,6 +270,11 @@ O código da IC2 já existe como pacote \texttt{iris\_ic2}. A interface de linha
 \texttt{FEATURE\_GROUPS} contém exatamente \texttt{classic} e \texttt{color}. Os modelos profundos
 disponíveis são \texttt{resnet50}, \texttt{efficientnet\_b0} e \texttt{vit\_b\_16}.
 
+Desde dezembro de 2026, a segmentação de pupila e íris foi refeita para fotografias reais e auditada
+contra geometria de referência, e os comandos \texttt{prepare-external} e \texttt{deep} ganharam um
+modo de viabilidade, que marca todas as saídas como preliminares. A
+Seção~\ref{sec:andamento} descreve as duas mudanças e o que foi medido com elas.
+
 A Figura~\ref{fig:pipeline} apresenta o fluxo experimental. As setas representam o sentido do
 processamento, desde o manifesto da coorte externa até os relatórios de avaliação.
 
@@ -321,9 +329,11 @@ A preparação resolve os caminhos, calcula SHA-256 do manifesto e de cada image
 registradas em \texttt{exclusions.json}.
 
 Os comandos \texttt{evaluate} e \texttt{deep} recusam conjuntos cuja identidade não tenha vindo do
-manifesto ou cujos rótulos não estejam marcados como verificados. Não existe opção de contorno desse
-bloqueio. Um conjunto biométrico sem rótulos clínicos e IDs reais poderá testar o processamento, mas
-não será usado para responder à hipótese sobre DM2.
+manifesto ou cujos rótulos não estejam marcados como verificados. Nenhuma opção libera esses conjuntos
+para a avaliação científica. O modo de viabilidade permite exercitar o protocolo neles, mantém a
+exigência de identidade por pessoa e grava \texttt{evidence\_level=preliminary\_feasibility} em cada
+linha de resultado. Um conjunto biométrico sem rótulos clínicos e IDs reais poderá testar o
+processamento, mas não será usado para responder à hipótese sobre DM2.
 
 \subsection{Eixo 2 --- ResNet-50, EfficientNet-B0 e ViT-B/16}
 O comando \texttt{deep} executa as três arquiteturas com pesos ImageNet por padrão. A implementação
@@ -364,8 +374,10 @@ As execuções registram hash do conjunto, versões, parâmetros, sementes, atri
 predições por amostra e métricas. Os testes unitários constroem as arquiteturas sem baixar pesos; isso
 verifica integração de software e não substitui o experimento com pesos pré-treinados e dados válidos.
 
-Não há resultados científicos da IC2 relatados neste documento. O código implementado define o
-protocolo a executar quando uma coorte externa elegível estiver disponível.
+Não há resultados científicos da IC2 relatados neste documento. Os números da
+Seção~\ref{sec:andamento} vêm de um estudo de viabilidade e descrevem o comportamento do protocolo na
+base atual. O código implementado define o protocolo a executar quando uma coorte externa elegível
+estiver disponível.
 
 \subsection{Aspectos éticos}
 Dados obtidos em colaboração clínica exigem aprovação ética aplicável, consentimento, anonimização,
@@ -385,6 +397,159 @@ não executável cientificamente, sem substituir a validação externa por rean�
 O segundo risco é o custo computacional do ViT-B/16. A contingência é reduzir épocas ou executar um
 estudo de viabilidade claramente identificado, preservando o modelo no protocolo e sem apresentar uma
 execução incompleta como comparação científica definitiva.
+
+% ====================== Andamento ======================
+\section{Andamento: estudo de viabilidade na base atual}
+\label{sec:andamento}
+
+Enquanto a coorte externa do Eixo~1 não está disponível, o protocolo do Eixo~2 foi executado, em
+dezembro de 2026, na base hoje acessível ao projeto. A execução usa o modo de viabilidade do pacote e
+não substitui a validação externa. Os números desta seção descrevem o comportamento do protocolo nessa
+base e não respondem à hipótese sobre DM2.
+
+\subsection{Base usada e limites de elegibilidade}
+A base é a versão completa do conjunto de \citet{MoradiEtAl2018ICBME}, coletado no Hospital Farabi,
+da qual deriva o arquivo histórico de faixas normalizadas. Ela contém 325 fotografias originais de
+$3456\times2304$ pixels, uma pasta por pessoa e duas planilhas. O manifesto preparado para a IC2 tem
+323 fotos de 191 pessoas, sendo 104 controles e 87 pessoas com DM2. Uma pessoa com diabetes tipo~1 foi
+retirada.
+
+A base não cumpre o contrato do Eixo~1 por quatro razões. Primeiro, ela tem a mesma origem do arquivo
+histórico. Segundo, os rótulos vêm da planilha dos autores, e o critério usado para os controles não
+está documentado; por isso o manifesto registra \texttt{diagnosis\_verified=false}. Terceiro, a
+planilha informa a lateralidade por pessoa, e não por foto, de modo que 251 das 323 fotos ficam com
+lateralidade desconhecida. Quarto, os grupos foram fotografados em períodos e com configurações de
+câmera diferentes, o que a Seção~\ref{sec:controles} quantifica.
+
+\subsection{Auditoria e correção da segmentação}
+A segmentação de pupila e íris havia sido testada somente em olhos sintéticos. Antes de qualquer
+treinamento, ela foi comparada com uma geometria de referência medida de forma independente nas mesmas
+fotografias: o detector \textit{starburst} com RANSAC usado no PGC, conferido visualmente. A referência
+é utilizável em 319 das 323 fotos. A Tabela~\ref{tab:segmentacao} mostra que a versão anterior aceitava
+274 fotos, mas só 8,5\% delas tinham os dois círculos corretos, e que ela retinha proporções diferentes
+de cada grupo. Faixas normalizadas produzidas assim não conteriam a íris.
+
+A segmentação foi refeita. Ela roda em uma cópia de trabalho com lado maior de 640 pixels e devolve os
+círculos nas coordenadas da fotografia. O limbo é localizado pelo operador integro-diferencial
+\citep{Daugman1993PAMI} restrito aos dois arcos laterais, onde as pálpebras não cobrem a íris, sobre o
+mínimo entre os canais de cor. A pupila é a borda circular mais interna dentro da íris, medida pelo
+maior entre o degrau de intensidade e o degrau de croma, o que cobre tanto a pupila escura quanto a
+pupila opaca por catarata. Os reflexos da fonte de luz não são lidos. Uma foto é rejeitada quando o
+contraste de uma das bordas fica abaixo do mínimo ou quando o contorno sai da imagem.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Auditoria da segmentação em 323 fotografias da base atual. Uma foto concorda com a referência
+quando os erros de raio e de centro da pupila e do limbo ficam, cada um, dentro de 10\% do raio da íris
+de referência.}
+\label{tab:segmentacao}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X r r}
+\toprule
+\textbf{Medida} & \textbf{Versão anterior} & \textbf{Versão atual} \\
+\midrule
+Fotos aceitas pelos controles de qualidade & 274 & 239 \\
+Retenção entre os controles & 94,9\% & 73,7\% \\
+Retenção no grupo DM2 & 73,0\% & 74,3\% \\
+Raio do limbo dentro de 10\% (fotos aceitas) & 22,2\% & 99,6\% \\
+Raio da pupila dentro de 10\% (fotos aceitas) & 47,8\% & 98,3\% \\
+Fotos aceitas que concordam com a referência & 8,5\% & 97,1\% \\
+Todas as fotos medidas que concordam com a referência & --- & 87,1\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+O conjunto preparado tem 239 fotos de 149 pessoas, sendo 129 fotos de 82 controles e 110 fotos de 67
+pessoas com DM2. Entre as fotos aceitas, a concordância com a referência é de 98,4\% nos controles e de
+95,5\% no grupo DM2. Das 84 fotos excluídas, 71 ficaram abaixo do contraste mínimo e 13 têm a íris
+cortada pela borda da imagem. As falhas que restam se concentram em íris claras ou com arco senil e em
+pupilas com catarata ou lente intraocular. Os limiares de qualidade foram escolhidos com a mesma
+referência usada na auditoria, e uma coorte nova exigirá uma nova auditoria.
+
+\subsection{Execução do Eixo 2}
+As três arquiteturas foram treinadas com pesos ImageNet, 10 épocas, lote de 16 imagens e taxa de
+aprendizado de $10^{-4}$, nos mesmos cinco \textit{folds} agrupados por pessoa e com as três sementes
+do protocolo, o que resulta em 15 avaliações por modelo. Cada ajuste levou cerca de 20 segundos, e o
+custo do ViT-B/16, listado entre os riscos, não se confirmou nessa escala. A
+Tabela~\ref{tab:viabilidade} traz a condição original. As variantes de brilho e contraste, aplicadas
+somente no teste, mudam a acurácia em no máximo 0,01. Classificar todas as fotos na classe majoritária
+daria acurácia de 0,54.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Estudo de viabilidade do Eixo 2 na base atual: média e desvio-padrão de 15 avaliações por
+modelo, com 239 fotos de 149 pessoas. A última linha é um modelo que não recebe a imagem.}
+\label{tab:viabilidade}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X c c c c c}
+\toprule
+\textbf{Modelo} & \textbf{Acurácia} & \textbf{Sensibilidade} & \textbf{Especificidade} &
+\textbf{Precisão} & \textbf{F1} \\
+\midrule
+ResNet-50 & 0,821 $\pm$ 0,064 & 0,818 $\pm$ 0,075 & 0,824 $\pm$ 0,101 & 0,808 $\pm$ 0,090 & 0,809 $\pm$ 0,064 \\
+EfficientNet-B0 & 0,814 $\pm$ 0,032 & 0,800 $\pm$ 0,091 & 0,827 $\pm$ 0,068 & 0,803 $\pm$ 0,048 & 0,797 $\pm$ 0,040 \\
+ViT-B/16 & 0,791 $\pm$ 0,045 & 0,788 $\pm$ 0,070 & 0,793 $\pm$ 0,058 & 0,767 $\pm$ 0,052 & 0,775 $\pm$ 0,052 \\
+\midrule
+Exposição da câmera & 0,795 $\pm$ 0,064 & 0,900 $\pm$ 0,083 & 0,706 $\pm$ 0,139 & 0,736 $\pm$ 0,092 & 0,804 $\pm$ 0,051 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Controles de aquisição}
+\label{sec:controles}
+Entre as fotos aceitas, 90\% das fotos do grupo DM2 foram tiradas de maio a julho de 2016, e 88\% das
+fotos de controle, de agosto a novembro, com tempos de exposição diferentes. Três controles medem
+quanto do desempenho da Tabela~\ref{tab:viabilidade} pode vir dessa diferença.
+
+O primeiro é a última linha da própria tabela: uma regressão logística que recebe apenas o logaritmo do
+produto entre o tempo de exposição e o ISO, lidos do EXIF, nos mesmos \textit{folds}. Sem ver a
+imagem, ela alcança acurácia de 0,795. As três redes não se distinguem desse valor.
+
+O segundo controle lê as predições das redes de acordo com o período da foto
+(Tabela~\ref{tab:periodo}). Quando o período e o diagnóstico discordam, as redes seguem o período: de
+71\% a 80\% dos controles fotografados nos meses dos casos são classificados como DM2, e de 70\% a
+91\% dos casos fotografados nos meses dos controles são classificados como controle. Esses dois
+subgrupos são pequenos, com 15 e 11 fotos.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Fração de acertos das redes por período de aquisição, média das três sementes.}
+\label{tab:periodo}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X c c c c}
+\toprule
+\textbf{Subgrupo} & \textbf{Fotos (pessoas)} & \textbf{ResNet-50} & \textbf{EfficientNet-B0} &
+\textbf{ViT-B/16} \\
+\midrule
+Controles, agosto a novembro de 2016 & 114 (73) & 0,90 & 0,90 & 0,87 \\
+Controles, maio a julho de 2016 & 15 (9) & 0,27 & 0,29 & 0,20 \\
+DM2, maio a julho de 2016 & 99 (61) & 0,89 & 0,88 & 0,84 \\
+DM2, agosto a novembro de 2016 & 11 (6) & 0,18 & 0,09 & 0,30 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+O terceiro controle olha dentro das duas configurações de câmera que têm pelo menos 15 fotos de cada
+grupo. Com ISO 800 e 1/40~s (20 fotos de controle e 36 de DM2), a especificidade fica entre 0,60 e
+0,75 e a sensibilidade entre 0,86 e 0,89. Com ISO 800 e 1/50~s (18 e 62 fotos), a especificidade fica
+entre 0,59 e 0,63 e a sensibilidade entre 0,83 e 0,89. A especificidade cai em relação ao conjunto
+inteiro mesmo quando a configuração da câmera é a mesma.
+
+\subsection{Leitura do estudo}
+O protocolo do Eixo~2 roda de ponta a ponta em fotografias reais, com divisão por pessoa, e pode ser
+repetido sem alterações quando a coorte externa chegar. Nesta base, porém, o desempenho das redes não
+pode ser atribuído à íris: ele é o que se obtém sem olhar a imagem e desaparece nos subgrupos em que a
+aquisição não acompanha o diagnóstico. O resultado repete, com redes profundas, o viés de aquisição já
+identificado no PGC, e ilustra o ponto de partida desta proposta: desempenho interno pode refletir a
+aquisição em vez de uma associação generalizável. O estudo não mostra que a íris não carrega informação
+sobre DM2; mostra que esta base não permite responder.
+
+Para a coorte do Eixo~1, o estudo acrescenta três requisitos de coleta ao contrato do manifesto: casos
+e controles fotografados no mesmo período e com a mesma configuração de câmera, lateralidade registrada
+por foto e critério de confirmação dos controles documentado. Os \textit{scripts} e os números
+agregados estão na pasta \path{projeto_codigo/studies/farabi_feasibility} do repositório; o
+manifesto, as imagens e as predições por amostra não fazem parte dele.
 
 % ====================== Cronograma ======================
 \section{Cronograma (12 meses)}
@@ -446,6 +611,11 @@ Avhad, V. V.; Bakal, J. W.
 \newblock An advanced deep learning model for iridology based disease diagnosis using Pyramid network driven iris segmentation.
 \newblock \emph{Biomedical Signal Processing and Control}, 105:107595, 2025.
 
+\bibitem[Daugman(1993)]{Daugman1993PAMI}
+Daugman, J. G.
+\newblock High confidence visual recognition of persons by a test of statistical independence.
+\newblock \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, 15(11):1148--1161, 1993.
+
 \bibitem[Dosovitskiy et al.(2021)]{Dosovitskiy2021ViT}
 Dosovitskiy, A. et al.
 \newblock An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale.
@@ -465,6 +635,12 @@ He, K.; Zhang, X.; Ren, S.; Sun, J.
 Knipschild, P.
 \newblock Looking for gall bladder disease in the patient's iris.
 \newblock \emph{BMJ}, 297(6663):1578--1581, 1988.
+
+\bibitem[Moradi et al.(2018)]{MoradiEtAl2018ICBME}
+Moradi, P. et al.
+\newblock Discovering informative regions in iris images to predict diabetes.
+\newblock \emph{25th Iranian Conference on Biomedical Engineering (ICBME)}, 2018.
+\newblock Artigo retratado; DOI \url{10.1109/ICBME.2018.8703564}.
 
 \bibitem[Önal et al.(2022)]{OnalEtAl2022MTA}
 Önal, M. N.; Güraksin, G. E.; Duman, R.
@@ -511,6 +687,6 @@ Zech, J. R.; Badgeley, M. A.; Liu, M.; Costa, A. B.; Titano, J. J.; Oermann, E. 
 \newpage
 \section*{Declaração de uso de Inteligência Artificial}
 \addcontentsline{toc}{section}{Declaração de uso de Inteligência Artificial}
-\noindent Declara-se que, na elaboração do presente projeto, foram utilizadas ferramentas de Inteligência Artificial generativa como apoio à redação, à revisão textual e à formatação de figuras e referências em \LaTeX. A concepção científica, as hipóteses, a metodologia e a interpretação dos resultados são de inteira responsabilidade do(a) autor(a), que revisou e validou criticamente todo o conteúdo produzido.
+\noindent Declara-se que, na elaboração do presente projeto, foram utilizadas ferramentas de Inteligência Artificial generativa como apoio à redação, à revisão textual e à formatação de figuras e referências em \LaTeX. No estudo de viabilidade relatado na Seção~\ref{sec:andamento}, essas ferramentas foram usadas também na implementação e nos testes do código, na execução dos experimentos e na redação da análise. A concepção científica, as hipóteses, a metodologia e a interpretação dos resultados são de inteira responsabilidade do(a) autor(a), que revisou e validou criticamente todo o conteúdo produzido.
 
 \end{document}

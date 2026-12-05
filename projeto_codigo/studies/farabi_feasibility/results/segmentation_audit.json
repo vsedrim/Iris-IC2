@@ -1,0 +1,73 @@
+{
+  "package_function": "locate_iris",
+  "photos_in_manifest": 323,
+  "photos_located": 323,
+  "photos_passing_quality_controls": 239,
+  "located_photos_without_usable_reference": 4,
+  "by_label": {
+    "0": {
+      "photos": 175,
+      "located": 175,
+      "passed_quality_controls": 129
+    },
+    "1": {
+      "photos": 148,
+      "located": 148,
+      "passed_quality_controls": 110
+    }
+  },
+  "agreement_all_located": {
+    "photos": 319,
+    "limbus_radius_within_10_percent": 0.9373,
+    "limbus_radius_median_error": 0.01,
+    "limbus_centre_within_10_percent": 0.9248,
+    "limbus_centre_median_error": 0.0202,
+    "pupil_radius_within_10_percent": 0.9467,
+    "pupil_radius_median_error": 0.0039,
+    "pupil_centre_within_10_percent": 0.9279,
+    "pupil_centre_median_error": 0.0094,
+    "all_four_within_10_percent": 0.8715,
+    "all_four_count": 278
+  },
+  "agreement_passing_quality_controls": {
+    "photos": 239,
+    "limbus_radius_within_10_percent": 0.9958,
+    "limbus_radius_median_error": 0.0085,
+    "limbus_centre_within_10_percent": 0.9874,
+    "limbus_centre_median_error": 0.0177,
+    "pupil_radius_within_10_percent": 0.9833,
+    "pupil_radius_median_error": 0.0034,
+    "pupil_centre_within_10_percent": 0.9833,
+    "pupil_centre_median_error": 0.0086,
+    "all_four_within_10_percent": 0.9707,
+    "all_four_count": 232
+  },
+  "agreement_passing_by_label": {
+    "0": {
+      "photos": 129,
+      "limbus_radius_within_10_percent": 1.0,
+      "limbus_radius_median_error": 0.008,
+      "limbus_centre_within_10_percent": 0.9922,
+      "limbus_centre_median_error": 0.015,
+      "pupil_radius_within_10_percent": 0.9922,
+      "pupil_radius_median_error": 0.0032,
+      "pupil_centre_within_10_percent": 0.9922,
+      "pupil_centre_median_error": 0.0076,
+      "all_four_within_10_percent": 0.9845,
+      "all_four_count": 127
+    },
+    "1": {
+      "photos": 110,
+      "limbus_radius_within_10_percent": 0.9909,
+      "limbus_radius_median_error": 0.0087,
+      "limbus_centre_within_10_percent": 0.9818,
+      "limbus_centre_median_error": 0.0196,
+      "pupil_radius_within_10_percent": 0.9727,
+      "pupil_radius_median_error": 0.0034,
+      "pupil_centre_within_10_percent": 0.9727,
+      "pupil_centre_median_error": 0.0094,
+      "all_four_within_10_percent": 0.9545,
+      "all_four_count": 105
+    }
+  }
+}

@@ -12,7 +12,9 @@ Escopo: validação externa, descritores cromáticos, baseline clássico e trans
 | Contrato completo do manifesto | `REQUIRED_MANIFEST_COLUMNS` | Validação de oito campos antes da leitura das imagens |
 | Nome, hash e fonte do dataset | `dataset_name`, `dataset_sha256` e `dataset_source` | Metadados canônicos e configurações de execução |
 | Identidade por pessoa | `person_id` e `require_evaluation_basis` | Bloqueio prévio e checagem de sobreposição em cada fold |
-| Segmentação e normalização | `segment_iris` e `rubber_sheet_normalize` | Tensores RGB normalizados e relatório de exclusões |
+| Segmentação e normalização | `locate_iris`, `segment_iris` e `rubber_sheet_normalize` | Tensores RGB normalizados, `segmentation.csv` com os círculos e relatório de exclusões |
+| Auditoria da segmentação | `studies/farabi_feasibility/audit_segmentation.py` | Concordância com geometria de referência em 323 fotografias |
+| Estudo de viabilidade identificado | `--feasibility` em `prepare-external` e `deep` | `dataset_role`, `provisional_only` e `evidence_level` em todas as saídas |
 | Baseline clássico | Grupo `classic` | Intensidades, LBP e Haralick com colunas nomeadas |
 | Momentos HSV e LAB | Grupo `color` | Média, desvio padrão e assimetria por canal |
 | Histogramas regionais HSV e LAB | Grupo `color` | Histogramas de 16 bins em quatro setores angulares |
@@ -40,7 +42,42 @@ A preparação resolve caminhos relativos a partir da pasta do manifesto, calcul
 
 Todas as imagens de uma pessoa ficam no mesmo fold por `StratifiedGroupKFold`. O pipeline verifica programaticamente que os conjuntos de pessoas de treino e teste são disjuntos. Qualquer conflito de rótulo dentro de um mesmo `person_id` interrompe a preparação.
 
-`evaluate` e `deep` exigem identidade proveniente do manifesto e todos os valores `diagnosis_verified=true`. O bloqueio ocorre antes do treinamento e não possui opção de bypass.
+`evaluate` e `deep` exigem identidade proveniente do manifesto e todos os valores `diagnosis_verified=true`. O bloqueio ocorre antes do treinamento. Nenhuma opção libera um conjunto sem essas garantias para a avaliação científica.
+
+## Modo de viabilidade
+
+O protocolo pode ser exercitado em uma coorte que não cumpre o contrato externo, desde que a execução fique identificada como estudo de viabilidade. O modo não relaxa a identidade por pessoa: o agrupamento dos *folds* continua exigindo `person_id` vindo do manifesto.
+
+| Etapa | O que o modo permite | Como a saída fica marcada |
+|---|---|---|
+| `prepare-external --feasibility` | `eye=U` quando a lateralidade da foto não é conhecida | `dataset_role=preliminary_feasibility`, `provisional_only=true`, `unknown_eye_count` |
+| `deep --feasibility` | Rótulos com `diagnosis_verified=false` | `evidence_level=preliminary_feasibility` em métricas, predições, resumo e configuração |
+
+Um conjunto com `provisional_only=true` é recusado por `evaluate` e por `deep` sem `--feasibility`, mesmo que todos os rótulos estejam marcados como verificados. Números produzidos nesse modo descrevem o comportamento do *pipeline* naquela coorte e não respondem à hipótese sobre DM2.
+
+## Protocolo de segmentação
+
+A segmentação roda em uma cópia de trabalho com lado maior de 640 pixels, para que raios, suavizações e limiares tenham o mesmo significado em qualquer resolução de câmera. Os círculos são convertidos de volta para as coordenadas da fotografia, e a normalização *rubber sheet* amostra a imagem original.
+
+1. **Limbo.** Operador integro-diferencial de Daugman restrito aos dois arcos laterais (±40°), porque as pálpebras cobrem a íris em cima e embaixo. A busca usa o mínimo entre os canais de cor: a esclera é o único tecido claro nesse canal, seja a íris castanha, verde ou azul. A pontuação é o menor dos dois degraus laterais, de modo que a borda precisa existir dos dois lados. A busca é grossa (240 pixels) e depois refinada.
+2. **Pupila.** Borda circular mais interna dentro do disco da íris, com centro a até 0,18 raio da íris do centro do limbo. Para cada raio, o melhor centro; entre os raios, o máximo local mais interno que alcança metade do degrau mais forte. O degrau é o maior entre a soma dos canais RGB (pupila escura) e o dobro do croma (pupila opaca por catarata, que pode ser mais clara que uma íris castanha). O arco, sem o quarto superior, é dividido em seis setores, e o círculo vale o seu setor mais fraco.
+3. **Reflexos.** Manchas saturadas pequenas são reflexos da fonte de luz. No limbo elas são preenchidas; na pupila, os pixels do reflexo e do halo não são lidos, e um setor composto principalmente por eles é descartado.
+4. **Controles de qualidade.** A qualidade é 0,30 quando o degrau do limbo vale 12 e o da pupila vale 20 níveis de cinza na cópia de trabalho, e a foto é rejeitada abaixo disso. Também são rejeitados anéis estreitos demais e contornos que saem da imagem.
+
+### Auditoria na base Farabi
+
+A geometria de referência vem das respostas do PGC III: detector *starburst* com RANSAC, conferido visualmente, em 319 das 323 fotografias do manifesto. Uma foto concorda com a referência quando os erros de raio e de centro dos dois círculos ficam, cada um, dentro de 10% do raio da íris de referência.
+
+| Medida | Segmentador anterior | Segmentador atual |
+|---|---|---|
+| Fotos aceitas pelos controles | 274 (166 controle, 108 DM2) | 239 (129 controle, 110 DM2) |
+| Retenção por grupo | 94,9% controle e 73,0% DM2 | 73,7% controle e 74,3% DM2 |
+| Raio do limbo dentro de 10% (fotos aceitas) | 22,2% | 99,6% |
+| Raio da pupila dentro de 10% (fotos aceitas) | 47,8% | 98,3% |
+| Os quatro critérios (fotos aceitas) | 8,5% | 97,1% |
+| Os quatro critérios (todas as fotos medidas) | não disponível | 87,1% de 319 |
+
+O segmentador anterior havia sido testado somente em olhos sintéticos. Na versão atual, a concordância entre as fotos aceitas é de 98,4% nos controles e 95,5% no grupo DM2. As falhas que restam se concentram em íris claras ou com arco senil, nas quais o limbo medido fica menor que o real, e em pupilas com catarata ou lente intraocular. Os limiares de qualidade foram escolhidos com essa mesma referência; uma coorte nova pede uma nova auditoria.
 
 ## Validade clínica das bases candidatas
 
@@ -101,5 +138,5 @@ avaliação e não fornece resultados científicos da IC2.
 - Desempenho interno não substitui validação externa.
 - Variações de câmera, iluminação, população e protocolo podem causar domain shift.
 - O status `diagnosis_verified` registra a verificação conduzida pelo projeto; o software não autentica prontuários.
-- Segmentações sintaticamente válidas ainda exigem auditoria contra anotações representativas.
+- A segmentação foi auditada em uma única base, com uma câmera e um enquadramento. Outra coorte exige nova auditoria contra anotações representativas.
 - Comparações entre modelos e grupos de descritores exigem plano estatístico e correção para múltiplas comparações.

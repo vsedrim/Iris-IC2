@@ -1,0 +1,323 @@
+{
+  "photos": 239,
+  "photos_without_exif_date": 0,
+  "case_months": [
+    "2016-05",
+    "2016-06",
+    "2016-07"
+  ],
+  "photos_by_month_and_label": {
+    "2016-05": {
+      "0": 0,
+      "1": 20
+    },
+    "2016-06": {
+      "0": 7,
+      "1": 55
+    },
+    "2016-07": {
+      "0": 8,
+      "1": 24
+    },
+    "2016-08": {
+      "0": 36,
+      "1": 3
+    },
+    "2016-09": {
+      "0": 17,
+      "1": 4
+    },
+    "2016-10": {
+      "0": 34,
+      "1": 0
+    },
+    "2016-11": {
+      "0": 27,
+      "1": 4
+    }
+  },
+  "photos_by_setting_and_label": {
+    "ISO 400, 1/250 s": {
+      "0": 2,
+      "1": 0
+    },
+    "ISO 400, 1/60 s": {
+      "0": 40,
+      "1": 7
+    },
+    "ISO 800, 1/125 s": {
+      "0": 27,
+      "1": 4
+    },
+    "ISO 800, 1/250 s": {
+      "0": 22,
+      "1": 0
+    },
+    "ISO 800, 1/30 s": {
+      "0": 0,
+      "1": 1
+    },
+    "ISO 800, 1/40 s": {
+      "0": 20,
+      "1": 36
+    },
+    "ISO 800, 1/50 s": {
+      "0": 18,
+      "1": 62
+    }
+  },
+  "exposure_only_baseline": {
+    "evaluations": 15,
+    "samples_with_exposure": 239,
+    "accuracy": {
+      "mean": 0.7949,
+      "std": 0.0636
+    },
+    "sensitivity": {
+      "mean": 0.9,
+      "std": 0.0828
+    },
+    "specificity": {
+      "mean": 0.7055,
+      "std": 0.1394
+    },
+    "precision": {
+      "mean": 0.7363,
+      "std": 0.0923
+    },
+    "f1": {
+      "mean": 0.8035,
+      "std": 0.0508
+    }
+  },
+  "deep_models": {
+    "efficientnet_b0": {
+      "all_photos": {
+        "specificity": {
+          "photos": 129,
+          "people": 82,
+          "mean": 0.8269,
+          "std": 0.0118
+        },
+        "sensitivity": {
+          "photos": 110,
+          "people": 67,
+          "mean": 0.8,
+          "std": 0.0182
+        }
+      },
+      "by_case_period": {
+        "inside": {
+          "specificity": {
+            "photos": 15,
+            "people": 9,
+            "mean": 0.2889,
+            "std": 0.0385
+          },
+          "sensitivity": {
+            "photos": 99,
+            "people": 61,
+            "mean": 0.8788,
+            "std": 0.0202
+          }
+        },
+        "outside": {
+          "specificity": {
+            "photos": 114,
+            "people": 73,
+            "mean": 0.8977,
+            "std": 0.0134
+          },
+          "sensitivity": {
+            "photos": 11,
+            "people": 6,
+            "mean": 0.0909,
+            "std": 0.0
+          }
+        }
+      },
+      "inside_shared_camera_settings": {
+        "ISO 800, 1/40 s": {
+          "specificity": {
+            "photos": 20,
+            "people": 12,
+            "mean": 0.75,
+            "std": 0.0
+          },
+          "sensitivity": {
+            "photos": 36,
+            "people": 22,
+            "mean": 0.8704,
+            "std": 0.016
+          }
+        },
+        "ISO 800, 1/50 s": {
+          "specificity": {
+            "photos": 18,
+            "people": 11,
+            "mean": 0.6296,
+            "std": 0.0321
+          },
+          "sensitivity": {
+            "photos": 62,
+            "people": 38,
+            "mean": 0.8817,
+            "std": 0.0336
+          }
+        }
+      }
+    },
+    "resnet50": {
+      "all_photos": {
+        "specificity": {
+          "photos": 129,
+          "people": 82,
+          "mean": 0.8243,
+          "std": 0.0118
+        },
+        "sensitivity": {
+          "photos": 110,
+          "people": 67,
+          "mean": 0.8182,
+          "std": 0.0091
+        }
+      },
+      "by_case_period": {
+        "inside": {
+          "specificity": {
+            "photos": 15,
+            "people": 9,
+            "mean": 0.2667,
+            "std": 0.0667
+          },
+          "sensitivity": {
+            "photos": 99,
+            "people": 61,
+            "mean": 0.8889,
+            "std": 0.0175
+          }
+        },
+        "outside": {
+          "specificity": {
+            "photos": 114,
+            "people": 73,
+            "mean": 0.8977,
+            "std": 0.0183
+          },
+          "sensitivity": {
+            "photos": 11,
+            "people": 6,
+            "mean": 0.1818,
+            "std": 0.0909
+          }
+        }
+      },
+      "inside_shared_camera_settings": {
+        "ISO 800, 1/40 s": {
+          "specificity": {
+            "photos": 20,
+            "people": 12,
+            "mean": 0.6833,
+            "std": 0.0289
+          },
+          "sensitivity": {
+            "photos": 36,
+            "people": 22,
+            "mean": 0.8889,
+            "std": 0.0278
+          }
+        },
+        "ISO 800, 1/50 s": {
+          "specificity": {
+            "photos": 18,
+            "people": 11,
+            "mean": 0.6111,
+            "std": 0.0
+          },
+          "sensitivity": {
+            "photos": 62,
+            "people": 38,
+            "mean": 0.8871,
+            "std": 0.0323
+          }
+        }
+      }
+    },
+    "vit_b_16": {
+      "all_photos": {
+        "specificity": {
+          "photos": 129,
+          "people": 82,
+          "mean": 0.7933,
+          "std": 0.0118
+        },
+        "sensitivity": {
+          "photos": 110,
+          "people": 67,
+          "mean": 0.7879,
+          "std": 0.0292
+        }
+      },
+      "by_case_period": {
+        "inside": {
+          "specificity": {
+            "photos": 15,
+            "people": 9,
+            "mean": 0.2,
+            "std": 0.0667
+          },
+          "sensitivity": {
+            "photos": 99,
+            "people": 61,
+            "mean": 0.8418,
+            "std": 0.0309
+          }
+        },
+        "outside": {
+          "specificity": {
+            "photos": 114,
+            "people": 73,
+            "mean": 0.8713,
+            "std": 0.0134
+          },
+          "sensitivity": {
+            "photos": 11,
+            "people": 6,
+            "mean": 0.303,
+            "std": 0.0525
+          }
+        }
+      },
+      "inside_shared_camera_settings": {
+        "ISO 800, 1/40 s": {
+          "specificity": {
+            "photos": 20,
+            "people": 12,
+            "mean": 0.6,
+            "std": 0.05
+          },
+          "sensitivity": {
+            "photos": 36,
+            "people": 22,
+            "mean": 0.8611,
+            "std": 0.0
+          }
+        },
+        "ISO 800, 1/50 s": {
+          "specificity": {
+            "photos": 18,
+            "people": 11,
+            "mean": 0.5926,
+            "std": 0.0849
+          },
+          "sensitivity": {
+            "photos": 62,
+            "people": 38,
+            "mean": 0.828,
+            "std": 0.0493
+          }
+        }
+      }
+    }
+  }
+}
